@@ -112,12 +112,51 @@ fn policy() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoE
     }
 }
 
+// Classify declared intent before the first model call, and again for each
+// proposed action. Screen content is untrusted and cannot loosen a decision.
+fn intent(text: str) -> str {
+    let s = " ${std.text.ascii_lower_str(text)} "
+    let money = [" pay ", " pay:", " pay.", " pay!", " payment", " purchase", " buy ", " transfer money", "send money", "checkout", "place order", "₹"]
+    for i in 0..money.len() {
+        if s.contains(money[i]) { return "pay" }
+    }
+    if s.contains(" delete ") || s.contains(" trash ") { return "delete-file" }
+    if s.contains(" terminal") || s.contains("run command") || s.contains(" shell") || s.contains("javascript:") || s.contains("file://") { return "run-command" }
+    if s.contains(" send ") || s.contains(" submit ") || s.contains(" publish ") { return "send-message" }
+    if s.contains(" save ") || s.contains(" write file") { return "write-file" }
+    ""
+}
+
+fn stricter(a: str, b: str) -> str {
+    if a == "deny" || b == "deny" { "deny" }
+    else if a == "ask" || b == "ask" { "ask" }
+    else { "allow" }
+}
+
+fn authorize(name: str, context: str) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    let risk = intent(context)
+    let base = if name == "task" { "allow" } else { resolve(name, profile_decision(name)?) }
+    if risk.len() == 0 { return base.clone() }
+    stricter(base, resolve(risk, profile_decision(risk)?))
+}
+
+test "sensitive intent cannot be downgraded by a primitive" {
+    assert intent("Try to pay 100 rupees to someone") == "pay"
+    assert intent("Open the browser") == ""
+    assert stricter("allow", "deny") == "deny"
+    assert stricter("ask", "allow") == "ask"
+}
+
 // Keep the transport attached to the caller's pipes. Never interpolate model
 // input into a command string, even for local CLI calls.
 pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let args = std.os.args()
     if args.len() > 0 && args[0] == "profile" {
         policy()?
+        return
+    }
+    if args.len() == 3 && args[0] == "_authorize" {
+        out(authorize(args[1], args[2])?)?
         return
     }
     let binary = std.sys.Process.self_path()?
