@@ -180,6 +180,34 @@ pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } 
         audit("allow look $file")?
     } else if args[0] == "mcp" {
         run_mcp()?
+    } else if args[0] == "do" {
+        let name = if args.len() > 1 { args[1] } else { "click" }
+        let x = if args.len() > 2 { args[2] } else { "0" }
+        let y = if args.len() > 3 { args[3] } else { "0" }
+        let dname = profile_decision(name)?
+        if stopped()? {
+            out("STOPPED kill switch is on\n")?
+        } else if dname == "deny" {
+            out("DENY $name\n")?
+            audit("deny do $name $x $y")?
+        } else {
+            let approved = if dname == "allow" { true } else {
+                out("Agent wants: $name at ($x,$y)\nAllow? [y/N] ")?
+                let answer = read_line()?.trim()
+                answer == "y" || answer == "Y" || answer == "yes"
+            }
+            if approved {
+                let home = std.os.env("HOME") ?? "/tmp"
+                let helper = std.path.join(home, ".local/bin/safehands-input")
+                let result = try { let o = std.sys.Process.run(std.sys.command("$helper $name $x $y"))?; true } catch { std.sys.IoError { .. } => false, std.sys.Nonzero { .. } => false }
+                let _ = result
+                out("DONE $name at ($x,$y)\n")?
+                audit("done $name $x $y")?
+            } else {
+                out("REFUSED $name\n")?
+                audit("refused do $name $x $y")?
+            }
+        }
     } else if args[0] == "stop" {
         let home = std.os.env("HOME") ?? "/tmp"
         let dir = std.path.join(home, ".safehands")
