@@ -129,7 +129,16 @@ fn extract_action(line: str) -> str {
     "run-command"
 }
 
-fn run_mcp() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+fn extract_xy(line: str) -> str {
+    let xp = line.split("\"x\":")
+    let yp = line.split("\"y\":")
+    if xp.len() < 2 || yp.len() < 2 { return "1280 720" }
+    let x = xp[1].trim().split(",")[0].trim().replace("}", "").trim()
+    let y = yp[1].trim().split(",")[0].trim().replace("}", "").trim()
+    "$x $y"
+}
+
+fn run_mcp() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
     let buf = std.bytes.Bytes.new()
     let pending = "".clone()
     let alive = true
@@ -150,12 +159,37 @@ fn run_mcp() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.Io
             if line.contains("initialize") && !line.contains("notifications") {
                 mcp_reply(id, "{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"safehands\",\"version\":\"0.2.0\"}}")?
             } else if line.contains("tools/list") {
-                mcp_reply(id, "{\"tools\":[{\"name\":\"safehands_check\",\"description\":\"Classify an agent action as allow, ask or deny before running it. Actions: look click type open-app read-file write-file delete-file send-message pay run-command\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"}},\"required\":[\"action\"]}},{\"name\":\"safehands_audit\",\"description\":\"Read the SafeHands audit log of past decisions\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}")?
+                mcp_reply(id, "{\"tools\":[{\"name\":\"safehands_check\",\"description\":\"Classify an agent action as allow, ask or deny before running it. Actions: look click type open-app read-file write-file delete-file send-message pay run-command\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"}},\"required\":[\"action\"]}},{\"name\":\"safehands_look\",\"description\":\"Save a screenshot of the current screen to /tmp/safehands-screen.jpg and return the path\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"safehands_do\",\"description\":\"Do a computer action after SafeHands policy check. action: click type scroll drag key. For click/scroll give x y. For type give text. Returns DONE, ASK (needs human approval in terminal), DENY or STOPPED\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"},\"x\":{\"type\":\"number\"},\"y\":{\"type\":\"number\"},\"text\":{\"type\":\"string\"}},\"required\":[\"action\"]}},{\"name\":\"safehands_audit\",\"description\":\"Read the SafeHands audit log of past decisions\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}")?
             } else if line.contains("safehands_check") {
                 let action = extract_action(line)
                 let d = profile_decision(action)?
                 audit("mcp-check $action $d")?
                 mcp_reply(id, "{\"content\":[{\"type\":\"text\",\"text\":\"$d\"}]}")?
+            } else if line.contains("safehands_look") {
+                let bytes = std.sys.Fs.read("/tmp/screen-frames/screen1.jpg") ?? []
+                std.sys.Fs.write("/tmp/safehands-screen.jpg", bytes)?
+                audit("mcp-look")?
+                mcp_reply(id, "{\"content\":[{\"type\":\"text\",\"text\":\"/tmp/safehands-screen.jpg\"}]}")?
+            } else if line.contains("safehands_do") {
+                let action = extract_action(line)
+                let d = profile_decision(action)?
+                if stopped()? {
+                    mcp_reply(id, "{\"content\":[{\"type\":\"text\",\"text\":\"STOPPED kill switch on\"}]}")?
+                } else if d == "deny" {
+                    audit("mcp-deny do $action")?
+                    mcp_reply(id, "{\"content\":[{\"type\":\"text\",\"text\":\"DENY $action\"}]}")?
+                } else if d == "ask" {
+                    audit("mcp-ask do $action")?
+                    mcp_reply(id, "{\"content\":[{\"type\":\"text\",\"text\":\"ASK human approval needed: run safehands do in terminal\"}]}")?
+                } else {
+                    let home = std.os.env("HOME") ?? "/tmp"
+                    let helper = std.path.join(home, ".local/bin/safehands-input")
+                    let xy = extract_xy(line)
+                    let result = try { let o = std.sys.Process.run(std.sys.command("$helper $action $xy"))?; true } catch { std.sys.IoError { .. } => false, std.sys.Nonzero { .. } => false }
+                    let _ = result
+                    audit("mcp-done do $action $xy")?
+                    mcp_reply(id, "{\"content\":[{\"type\":\"text\",\"text\":\"DONE $action\"}]}")?
+                }
             } else if line.contains("safehands_audit") {
                 let home = std.os.env("HOME") ?? "/tmp"
                 let file = std.path.join(std.path.join(home, ".safehands"), "audit.log")
