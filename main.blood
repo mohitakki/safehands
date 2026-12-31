@@ -109,32 +109,64 @@ fn mcp_reply(id: str, result: str) needs { std.sys.Stdio } fails { std.sys.IoErr
     out("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}\n")?
 }
 
+fn extract_id(line: str) -> str {
+    let parts = line.split("\"id\":")
+    if parts.len() < 2 { return "null" }
+    let rest = parts[1].trim()
+    let chars = rest.split(",")
+    let first = chars[0].trim()
+    let clean = first.replace("}", "").trim()
+    if clean.len() == 0 { "null" } else { clean }
+}
+
+fn extract_action(line: str) -> str {
+    let names = ["delete-file", "send-message", "write-file", "read-file", "open-app", "run-command", "click", "type", "look", "pay"]
+    let i = 0
+    while i < names.len() {
+        if line.contains(names[i]) { return names[i].clone() }
+        i = i + 1
+    }
+    "run-command"
+}
+
 fn run_mcp() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     let buf = std.bytes.Bytes.new()
-    let n = std.sys.Stdio.read_in(mut buf)?
-    if n == 0 { return }
-    let text = buf.to_str() ?? ""
-    let lines = text.lines()
-    let i = 0
-    while i < lines.len() {
-        let line = lines[i]
-        i = i + 1
-        if line.contains("initialize") && !line.contains("notifications") {
-            mcp_reply("1", "{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"safehands\",\"version\":\"0.1.0\"}}")?
-        } else if line.contains("tools/list") {
-            mcp_reply("2", "{\"tools\":[{\"name\":\"safehands_check\",\"description\":\"Classify an agent action as allow, ask or deny before running it. Actions: look click type open-app read-file write-file delete-file send-message pay run-command\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"}},\"required\":[\"action\"]}},{\"name\":\"safehands_audit\",\"description\":\"Read the SafeHands audit log of past decisions\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}")?
-        } else if line.contains("safehands_check") {
-            let action = if line.contains("pay") { "pay" } else if line.contains("click") { "click" } else if line.contains("delete") { "delete-file" } else if line.contains("look") { "look" } else { "run-command" }
-            let d = decision_name(classify(parse_action(action)))
-            audit("mcp-check $action $d")?
-            mcp_reply("3", "{\"content\":[{\"type\":\"text\",\"text\":\"$d\"}]}")?
-        } else if line.contains("safehands_audit") {
-            let home = std.os.env("HOME") ?? "/tmp"
-            let file = std.path.join(std.path.join(home, ".safehands"), "audit.log")
-            let log = if std.sys.Fs.exists(file) ?? false { std.sys.Fs.read_text(file) ?? "" } else { "empty" }
-            let clean = log.replace("\n", " | ")
-            mcp_reply("4", "{\"content\":[{\"type\":\"text\",\"text\":\"$clean\"}]}")?
+    let pending = "".clone()
+    let alive = true
+    while alive {
+        let n = std.sys.Stdio.read_in(mut buf)?
+        if n == 0 { return }
+        let chunk = buf.to_str() ?? ""
+        buf.clear()
+        pending = "$pending$chunk".clone()
+        let lines = pending.split("\n")
+        let complete = lines.len() - 1
+        let i = 0
+        while i < complete {
+            let line = lines[i].trim()
+            i = i + 1
+            if line.len() == 0 { continue }
+            let id = extract_id(line)
+            if line.contains("initialize") && !line.contains("notifications") {
+                mcp_reply(id, "{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"safehands\",\"version\":\"0.2.0\"}}")?
+            } else if line.contains("tools/list") {
+                mcp_reply(id, "{\"tools\":[{\"name\":\"safehands_check\",\"description\":\"Classify an agent action as allow, ask or deny before running it. Actions: look click type open-app read-file write-file delete-file send-message pay run-command\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"}},\"required\":[\"action\"]}},{\"name\":\"safehands_audit\",\"description\":\"Read the SafeHands audit log of past decisions\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}")?
+            } else if line.contains("safehands_check") {
+                let action = extract_action(line)
+                let d = profile_decision(action)?
+                audit("mcp-check $action $d")?
+                mcp_reply(id, "{\"content\":[{\"type\":\"text\",\"text\":\"$d\"}]}")?
+            } else if line.contains("safehands_audit") {
+                let home = std.os.env("HOME") ?? "/tmp"
+                let file = std.path.join(std.path.join(home, ".safehands"), "audit.log")
+                let log = if std.sys.Fs.exists(file) ?? false { std.sys.Fs.read_text(file) ?? "" } else { "empty" }
+                let clean = log.replace("\n", " | ").replace("\"", "'")
+                mcp_reply(id, "{\"content\":[{\"type\":\"text\",\"text\":\"$clean\"}]}")?
+            } else if line.contains("ping") {
+                mcp_reply(id, "{}")?
+            }
         }
+        pending = lines[complete].clone()
     }
 }
 
