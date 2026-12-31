@@ -80,6 +80,40 @@ fn read_line() -> str needs { std.sys.Stdio } fails { std.sys.IoError } {
     if n == 0 { "" } else { buf.to_str() ?? "" }
 }
 
+
+fn mcp_reply(id: str, result: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    out("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}\n")?
+}
+
+fn run_mcp() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    let n = std.sys.Stdio.read_in(mut buf)?
+    if n == 0 { return }
+    let text = buf.to_str() ?? ""
+    let lines = text.lines()
+    let i = 0
+    while i < lines.len() {
+        let line = lines[i]
+        i = i + 1
+        if line.contains("initialize") && !line.contains("notifications") {
+            mcp_reply("1", "{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"safehands\",\"version\":\"0.1.0\"}}")?
+        } else if line.contains("tools/list") {
+            mcp_reply("2", "{\"tools\":[{\"name\":\"safehands_check\",\"description\":\"Classify an agent action as allow, ask or deny before running it. Actions: look click type open-app read-file write-file delete-file send-message pay run-command\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"}},\"required\":[\"action\"]}},{\"name\":\"safehands_audit\",\"description\":\"Read the SafeHands audit log of past decisions\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}")?
+        } else if line.contains("safehands_check") {
+            let action = if line.contains("pay") { "pay" } else if line.contains("click") { "click" } else if line.contains("delete") { "delete-file" } else if line.contains("look") { "look" } else { "run-command" }
+            let d = decision_name(classify(parse_action(action)))
+            audit("mcp-check $action $d")?
+            mcp_reply("3", "{\"content\":[{\"type\":\"text\",\"text\":\"$d\"}]}")?
+        } else if line.contains("safehands_audit") {
+            let home = std.os.env("HOME") ?? "/tmp"
+            let file = std.path.join(std.path.join(home, ".safehands"), "audit.log")
+            let log = if std.sys.Fs.exists(file) ?? false { std.sys.Fs.read_text(file) ?? "" } else { "empty" }
+            let clean = log.replace("\n", " | ")
+            mcp_reply("4", "{\"content\":[{\"type\":\"text\",\"text\":\"$clean\"}]}")?
+        }
+    }
+}
+
 pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
     let args = std.os.args()
     if args.len() == 0 {
@@ -117,6 +151,8 @@ pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } 
 ")?
         out("screenshot -> $file\n")?
         audit("allow look $file")?
+    } else if args[0] == "mcp" {
+        run_mcp()?
     } else if args[0] == "audit" {
         let home = std.os.env("HOME") ?? "/tmp"
         let file = std.path.join(std.path.join(home, ".safehands"), "audit.log")
