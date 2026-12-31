@@ -7,7 +7,7 @@ namespace safehands
 @derive(Copy)
 pub enum Action {
     Look,
-    Click,
+    Click, Key, Scroll, Drag,
     Type,
     OpenApp,
     ReadFile,
@@ -28,6 +28,9 @@ pub enum Decision {
 pub fn classify(action: Action) -> Decision {
     match action {
         Action.Look => Decision.Allow,
+        Action.Key => Decision.Allow,
+        Action.Scroll => Decision.Allow,
+        Action.Drag => Decision.Allow,
         Action.Click => Decision.Ask,
         Action.Type => Decision.Ask,
         Action.OpenApp => Decision.Ask,
@@ -50,6 +53,9 @@ pub fn decision_name(d: Decision) -> str {
 
 pub fn parse_action(name: str) -> Action {
     if name == "look" { Action.Look }
+    else if name == "key" { Action.Key }
+    else if name == "scroll" { Action.Scroll }
+    else if name == "drag" { Action.Drag }
     else if name == "click" { Action.Click }
     else if name == "type" { Action.Type }
     else if name == "open-app" { Action.OpenApp }
@@ -65,34 +71,17 @@ fn out(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(s)?
 }
 
-fn audit(line: str) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    let home = std.os.env("HOME") ?? "/tmp"
-    let dir = std.path.join(home, ".safehands")
-    std.sys.Fs.make_dir_all(dir)?
-    let file = std.path.join(dir, "audit.log")
-    let old = if std.sys.Fs.exists(file) ?? false { std.sys.Fs.read_text(file) ?? "" } else { "" }
-    std.sys.write_text(file, "$old$line\n")?
-}
-
-fn read_line() -> str needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let buf = std.bytes.Bytes.new()
-    let n = std.sys.Stdio.read_in(mut buf)?
-    if n == 0 { "" } else { buf.to_str() ?? "" }
-}
-
-
-
-fn profile_decision(name: str) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    let home = std.os.env("HOME") ?? "/tmp"
+fn profile_decision(name: str) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    let home = std.os.env("HOME") ?? ""
     let file = std.path.join(std.path.join(home, ".safehands"), "profile.txt")
-    if std.sys.Fs.exists(file) ?? false {
-        let text = std.sys.Fs.read_text(file) ?? ""
+    if std.sys.Fs.exists(file)? {
+        let text = std.sys.Fs.read_text(file)?
         let lines = text.lines()
         let i = 0
         while i < lines.len() {
             let parts = lines[i].split("=")
             if parts.len() == 2 && parts[0].trim() == name {
-                return parts[1].trim()
+                return parts[1].trim().clone()
             }
             i = i + 1
         }
@@ -100,218 +89,54 @@ fn profile_decision(name: str) -> str needs { std.sys.Fs, std.sys.Env } fails { 
     decision_name(classify(parse_action(name)))
 }
 
-fn stopped() -> bool needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    let home = std.os.env("HOME") ?? "/tmp"
-    (std.sys.Fs.read_text(std.path.join(std.path.join(home, ".safehands"), "STOP")) ?? "").trim().len() > 0
-}
 
-fn mcp_reply(id: str, result: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
-    out("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}\n")?
-}
-
-fn extract_id(line: str) -> str {
-    let parts = line.split("\"id\":")
-    if parts.len() < 2 { return "null" }
-    let rest = parts[1].trim()
-    let chars = rest.split(",")
-    let first = chars[0].trim()
-    let clean = first.replace("}", "").trim()
-    if clean.len() == 0 { "null" } else { clean }
-}
-
-fn extract_action(line: str) -> str {
-    let names = ["delete-file", "send-message", "write-file", "read-file", "open-app", "run-command", "click", "type", "look", "pay"]
-    let i = 0
-    while i < names.len() {
-        if line.contains(names[i]) { return names[i].clone() }
-        i = i + 1
-    }
-    "run-command"
-}
-
-fn extract_xy(line: str) -> str {
-    let xp = line.split("\"x\":")
-    let yp = line.split("\"y\":")
-    if xp.len() < 2 || yp.len() < 2 { return "1280 720" }
-    let x = xp[1].trim().split(",")[0].trim().replace("}", "").trim()
-    let y = yp[1].trim().split(",")[0].trim().replace("}", "").trim()
-    "$x $y"
-}
-
-fn extract_text(line: str) -> str {
-    let parts = line.split("\"text\":\"")
-    if parts.len() < 2 { return "" }
-    parts[1].split("\"")[0].clone()
-}
-
-fn run_mcp() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
-    let buf = std.bytes.Bytes.new()
-    let pending = "".clone()
-    let alive = true
-    while alive {
-        let n = std.sys.Stdio.read_in(mut buf)?
-        if n == 0 { return }
-        let chunk = buf.to_str() ?? ""
-        buf.clear()
-        pending = "$pending$chunk".clone()
-        let lines = pending.split("\n")
-        let complete = lines.len() - 1
-        let i = 0
-        while i < complete {
-            let line = lines[i].trim()
-            i = i + 1
-            if line.len() == 0 { continue }
-            let id = extract_id(line)
-            if line.contains("initialize") && !line.contains("notifications") {
-                mcp_reply(id, "{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"safehands\",\"version\":\"0.2.0\"}}")?
-            } else if line.contains("tools/list") {
-                mcp_reply(id, "{\"tools\":[{\"name\":\"safehands_check\",\"description\":\"Classify an agent action as allow, ask or deny before running it. Actions: look click type open-app read-file write-file delete-file send-message pay run-command\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"}},\"required\":[\"action\"]}},{\"name\":\"safehands_look\",\"description\":\"Save a screenshot of the current screen to /tmp/safehands-screen.jpg and return the path\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"safehands_do\",\"description\":\"Do a computer action after SafeHands policy check. action: click type scroll drag key. For click/scroll give x y. For type give text. Returns DONE, ASK (needs human approval in terminal), DENY or STOPPED\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"},\"x\":{\"type\":\"number\"},\"y\":{\"type\":\"number\"},\"text\":{\"type\":\"string\"}},\"required\":[\"action\"]}},{\"name\":\"safehands_audit\",\"description\":\"Read the SafeHands audit log of past decisions\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}")?
-            } else if line.contains("safehands_check") {
-                let action = extract_action(line)
-                let d = profile_decision(action)?
-                audit("mcp-check $action $d")?
-                mcp_reply(id, "{\"content\":[{\"type\":\"text\",\"text\":\"$d\"}]}")?
-            } else if line.contains("safehands_look") {
-                let bytes = std.sys.Fs.read("/tmp/screen-frames/screen1.jpg") ?? []
-                std.sys.Fs.write("/tmp/safehands-screen.jpg", bytes)?
-                audit("mcp-look")?
-                mcp_reply(id, "{\"content\":[{\"type\":\"text\",\"text\":\"/tmp/safehands-screen.jpg\"}]}")?
-            } else if line.contains("safehands_do") {
-                let action = extract_action(line)
-                let d = profile_decision(action)?
-                if stopped()? {
-                    mcp_reply(id, "{\"content\":[{\"type\":\"text\",\"text\":\"STOPPED kill switch on\"}]}")?
-                } else if d == "deny" {
-                    audit("mcp-deny do $action")?
-                    mcp_reply(id, "{\"content\":[{\"type\":\"text\",\"text\":\"DENY $action\"}]}")?
-                } else if d == "ask" {
-                    audit("mcp-ask do $action")?
-                    mcp_reply(id, "{\"content\":[{\"type\":\"text\",\"text\":\"ASK human approval needed: run safehands do in terminal\"}]}")?
-                } else {
-                    let home = std.os.env("HOME") ?? "/tmp"
-                    let helper = std.path.join(home, ".local/bin/safehands-input")
-                    let xy = if action == "type" { extract_text(line) } else { extract_xy(line) }
-                    let result = try { let o = std.sys.Process.run(std.sys.command("$helper $action $xy"))?; true } catch { std.sys.IoError { .. } => false, std.sys.Nonzero { .. } => false }
-                    let _ = result
-                    audit("mcp-done do $action $xy")?
-                    mcp_reply(id, "{\"content\":[{\"type\":\"text\",\"text\":\"DONE $action\"}]}")?
-                }
-            } else if line.contains("safehands_audit") {
-                let home = std.os.env("HOME") ?? "/tmp"
-                let file = std.path.join(std.path.join(home, ".safehands"), "audit.log")
-                let log = if std.sys.Fs.exists(file) ?? false { std.sys.Fs.read_text(file) ?? "" } else { "empty" }
-                let clean = log.replace("\n", " | ").replace("\"", "'")
-                mcp_reply(id, "{\"content\":[{\"type\":\"text\",\"text\":\"$clean\"}]}")?
-            } else if line.contains("ping") {
-                mcp_reply(id, "{}")?
-            }
-        }
-        pending = lines[complete].clone()
+// Unknown actions cannot inherit an override for run-command.
+fn known(name: str) -> bool {
+    match parse_action(name) {
+        Action.RunCommand => name == "run-command",
+        _ => true,
     }
 }
 
-pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+fn resolve(name: str, value: str) -> str {
+    if !known(name) { return "deny" }
+    if value == "ask" || value == "allow" { return value.clone() }
+    "deny"
+}
+
+fn policy() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let names = ["look","click","key","scroll","drag","type","open-app","read-file","write-file","delete-file","send-message","pay","run-command"]
+    for i in 0..names.len() {
+        let name = names[i]
+        out("$name=${resolve(name, profile_decision(name)?)}\n")?
+    }
+}
+
+// Keep the transport attached to the caller's pipes. Never interpolate model
+// input into a command string, even for local CLI calls.
+pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let args = std.os.args()
-    if args.len() == 0 {
-        out("SafeHands: agent ko computer do, chaabi tumhare paas rakho.\n")?
-        out("usage: safehands check <action> | gate <action> <what> | look <out.png> | audit\n")?
-        out("actions: look click type open-app read-file write-file delete-file send-message pay run-command\n")?
-    } else if args[0] == "check" {
-        let name = if args.len() > 1 { args[1] } else { "look" }
-        out(decision_name(classify(parse_action(name))))?
-        out("\n")?
-    } else if args[0] == "gate" {
-        let name = if args.len() > 1 { args[1] } else { "click" }
-        let what = if args.len() > 2 { args[2] } else { "" }
-        let dname = profile_decision(name)?
-        if stopped()? {
-            out("STOPPED kill switch is on\n")?
-            audit("stopped $name $what")?
-        } else if dname == "allow" {
-            out("ALLOW $name $what\n")?
-            audit("allow $name $what")?
-        } else if dname == "deny" {
-            out("DENY $name $what\n")?
-            audit("deny $name $what")?
-        } else {
-            out("Agent wants: $name $what\nAllow? [y/N] ")?
-            let answer = read_line()?.trim()
-            if answer == "y" || answer == "Y" || answer == "yes" {
-                out("APPROVED $name $what\n")?
-                audit("approved $name $what")?
-            } else {
-                out("REFUSED $name $what\n")?
-                audit("refused $name $what")?
-            }
-        }
-    } else if args[0] == "look" {
-        let file = if args.len() > 1 { args[1] } else { "/tmp/safehands-screen.png" }
-        let home = std.os.env("HOME") ?? "/tmp"
-        let bytes = std.sys.Fs.read("/tmp/screen-frames/screen1.jpg") ?? []
-        std.sys.Fs.write(file, bytes)?
-        out("screenshot -> $file\n")?
-        audit("allow look $file")?
-    } else if args[0] == "mcp" {
-        run_mcp()?
-    } else if args[0] == "do" {
-        let name = if args.len() > 1 { args[1] } else { "click" }
-        let x = if args.len() > 2 { args[2] } else { "0" }
-        let y = if args.len() > 3 { args[3] } else { "0" }
-        let dname = profile_decision(name)?
-        if stopped()? {
-            out("STOPPED kill switch is on\n")?
-        } else if dname == "deny" {
-            out("DENY $name\n")?
-            audit("deny do $name $x $y")?
-        } else {
-            let approved = if dname == "allow" { true } else {
-                out("Agent wants: $name at ($x,$y)\nAllow? [y/N] ")?
-                let answer = read_line()?.trim()
-                answer == "y" || answer == "Y" || answer == "yes"
-            }
-            if approved {
-                let home = std.os.env("HOME") ?? "/tmp"
-                let helper = std.path.join(home, ".local/bin/safehands-input")
-                let result = try { let o = std.sys.Process.run(std.sys.command("$helper $name $x $y"))?; true } catch { std.sys.IoError { .. } => false, std.sys.Nonzero { .. } => false }
-                        out("DONE $name at ($x,$y)\n")?
-                audit("done $name $x $y")?
-            } else {
-                out("REFUSED $name\n")?
-                audit("refused do $name $x $y")?
-            }
-        }
-    } else if args[0] == "stop" {
-        let home = std.os.env("HOME") ?? "/tmp"
-        let dir = std.path.join(home, ".safehands")
-        std.sys.Fs.make_dir_all(dir)?
-        std.sys.write_text(std.path.join(dir, "STOP"), "stopped\n")?
-        out("kill switch ON: agent ruka hua hai\n")?
-        audit("kill-switch on")?
-    } else if args[0] == "resume" {
-        let home = std.os.env("HOME") ?? "/tmp"
-        let file = std.path.join(std.path.join(home, ".safehands"), "STOP")
-        if std.sys.Fs.exists(file) ?? false {
-            std.sys.write_text(file, "")?
-        }
-        out("kill switch OFF\n")?
-        audit("kill-switch off")?
-    } else if args[0] == "profile" {
-        let names = ["look", "click", "type", "open-app", "read-file", "write-file", "delete-file", "send-message", "pay", "run-command"]
-        let i = 0
-        while i < names.len() {
-            out("${names[i]}=${profile_decision(names[i])?}\n")?
-            i = i + 1
-        }
-    } else if args[0] == "audit" {
-        let home = std.os.env("HOME") ?? "/tmp"
-        let file = std.path.join(std.path.join(home, ".safehands"), "audit.log")
-        if std.sys.Fs.exists(file) ?? false {
-            out(std.sys.Fs.read_text(file) ?? "")?
-        } else {
-            out("no audit log yet\n")?
-        }
-    } else {
-        out("unknown command: ${args[0]}\n")?
+    if args.len() > 0 && args[0] == "profile" {
+        policy()?
+        return
+    }
+    let binary = std.sys.Process.self_path()?
+    let dir = std.path.parent(binary) ?? "."
+    let script = std.path.join(dir, "safehands-input.py")
+    let helper = if std.sys.Fs.exists(script) ?? false { script.clone() } else { std.path.join(dir, "safehands-input") }
+    let cmd = std.sys.command("python3")
+    std.sys.arg(mut cmd, "-I")
+    std.sys.arg(mut cmd, helper)
+    std.sys.arg(mut cmd, binary)
+    for i in 0..args.len() { std.sys.arg(mut cmd, args[i].clone()) }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit,
+        own_group: false, reset_sigpipe: true,
+    })?
+    let result = std.sys.IoChild.wait(move child)?
+    match result {
+        .Code { code } => std.sys.Process.exit(code),
+        _ => std.sys.Process.exit(1),
     }
 }
 
@@ -331,4 +156,12 @@ test "paying and deleting are denied by default" {
 
 test "unknown actions fall to the safest bucket" {
     assert decision_name(classify(parse_action("whatever"))) == "deny"
+}
+
+test "desktop primitives and invalid permissions" {
+    assert decision_name(classify(parse_action("key"))) == "allow"
+    assert decision_name(classify(parse_action("drag"))) == "allow"
+    assert decision_name(classify(parse_action("scroll"))) == "allow"
+    assert resolve("other", "allow") == "deny"
+    assert resolve("click", "ALLOW") == "deny"
 }
