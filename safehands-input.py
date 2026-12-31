@@ -328,8 +328,11 @@ def perform(a, remote=False, approved=False, gate=False):
             (PENDING/token).write_text(dump(a))
             audit('pending', id=token, action=a)
             return 'ASK ' + token
+        crop = preview(a)
+        if crop:
+            print('Target preview',crop)
         print('Agent requests', dump(a), 'Allow? [y/N]', flush=True)
-        until = time.monotonic()+30
+        until = time.monotonic()+max(1,min(120,int(os.getenv('SAFEHANDS_APPROVAL_SECONDS','30'))))
         while time.monotonic() < until:
             guard()
             if select.select([sys.stdin],[],[],.1)[0]:
@@ -352,6 +355,23 @@ def perform(a, remote=False, approved=False, gate=False):
     return 'DONE ' + name
 
 
+def preview(a):
+    if not (('x' in a or 'x1' in a) and profile()['look']=='allow'):
+        return None
+    try:
+        from PIL import Image, ImageDraw
+        from io import BytesIO
+        image = Image.open(BytesIO(capture()))
+        x,y = (a['x'],a['y']) if 'x' in a else (a['x1'],a['y1'])
+        ImageDraw.Draw(image).ellipse((x-10,y-10,x+10,y+10),outline='red',width=2)
+        path = ROOT/(secrets.token_hex(12)+'.png')
+        image.crop((x-180,y-100,x+180,y+100)).save(path)
+        audit('preview',path=str(path))
+        return str(path)
+    except (ImportError,OSError):
+        return None
+
+
 def approval(token, op):
     if len(token)!=32 or any(c not in '0123456789abcdef' for c in token):
         raise ValueError('invalid id')
@@ -359,19 +379,28 @@ def approval(token, op):
     result = path.with_suffix('.result')
     if result.exists():
         return result.read_text()
-    if op == 'status' and path.exists() and time.time()-path.stat().st_mtime < 120:
+    if not path.exists():
+        raise ValueError('unknown or already claimed id')
+    a = json.loads(path.read_text())
+    if op == 'inspect':
+        return dump(dict(action=a,preview=preview(a)))
+    if op == 'status' and time.time()-path.stat().st_mtime < 120:
         return 'ASK ' + token
     claimed = path.with_suffix('.claimed')
     path.rename(claimed)
-    a = json.loads(claimed.read_text())
-    audit('approval', id=token, action=a, op=op)
     reply = 'REFUSED'
     try:
-        if op == 'approve' and time.time()-claimed.stat().st_mtime < 120:
-            reply = perform(a, approved=True)
+        valid = time.time()-claimed.stat().st_mtime < 120
+        audit('approval',id=token,action=a,op=op,valid=valid)
+        if op == 'approve' and valid:
+            reply = perform(a,approved=True)
+            if isinstance(reply,bytes):
+                claimed.with_suffix('.jpg').write_bytes(reply)
+                reply = 'DONE look'
         return reply
     finally:
         result.write_text(reply)
+        audit('resolved',id=token,result=reply)
 
 
 def cli(cmd='', *args):
@@ -384,7 +413,13 @@ def cli(cmd='', *args):
             raise ValueError('invalid session')
         return str(folder)+'\n'+(folder/'events.jsonl').read_text()
     if cmd == 'stop':
-        STOP.touch()
+        STOP.write_text('stopped\n')
+        for item in PENDING.iterdir():
+            if len(item.name)==32:
+                try:
+                    approval(item.name,'deny')
+                except (FileNotFoundError,ValueError):
+                    pass
         audit(cmd)
         return 'kill switch ON'
     if cmd == 'resume':
@@ -397,7 +432,7 @@ def cli(cmd='', *args):
         decision = profile().get(args[0], 'deny')
         audit(cmd, action=args[0], decision=decision)
         return decision
-    if cmd in ('approve','deny','status'):
+    if cmd in ('approve','deny','status','inspect'):
         return approval(args[0],cmd)
     if cmd == 'gate':
         return perform(dict(action=args[0],target=' '.join(args[1:])),gate=True)
@@ -435,7 +470,13 @@ def tool(name,a):
     if name == 'safehands_check':
         return cli('check',a['action'])
     if name == 'safehands_status':
-        return cli('status',a['id'])
+        status = cli('status',a['id'])
+        if status=='DONE look':
+            guard()
+            if profile()['look']=='deny':
+                return 'DENY look'
+            return (PENDING/(a['id']+'.jpg')).read_bytes()
+        return status
     if name == 'safehands_look':
         return perform(dict(action='look'),remote=True)
     if name == 'safehands_do':
