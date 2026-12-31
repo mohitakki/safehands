@@ -6,7 +6,22 @@
 
 Desktop input needs write access to `/dev/uinput`. Use a narrowly scoped administrator-provided device ACL. Do not run the agent as root. Typing assumes a US layout and rejects unsupported characters.
 
-### Browser tasks
+### Reuse Firefox on Linux
+
+Use a maximized Firefox window on the configured display. This uses the full desktop feed described below, plus `busctl`, `xrandr`, Python Tk and Pillow. Verify the display and close sensitive content. The provider receives **the full display**, including tabs and overlays. Check that switching focus visibly changes your window controls. The visual check cannot prove which application has keyboard focus.
+
+```sh
+export SAFEHANDS_BROWSER=firefox
+export SAFEHANDS_FRAME=/tmp/screen-frames/screen0.jpg
+export SAFEHANDS_LAYOUT=4480,1440,0,210
+safehands bind-firefox
+```
+
+During the five-second countdown bring Firefox to the foreground. Binding saves a local toolbar reference in `~/.safehands/firefox.json`. Repeat after changing the theme, scaling, or layout. A small flashing square in the lower right verifies that the frame producer is delivering new pixels.
+
+Start your task with “Open the browser”. In Firefox mode this attaches to the current tab. It never launches a replacement. Keep Firefox in front throughout the run and restore focus after any terminal approval. If the browser or toolbar cannot be verified, the run stops. The automatic choice prefers a bound running Firefox, then a focused SafeHands Chrome window on the configured display, then a dedicated Chrome launch. Set `SAFEHANDS_BROWSER=chrome` to request a separate Chrome window.
+
+### Dedicated Chrome tasks
 
 Install Chrome or Chromium with XWayland support, `xprop`, `xwininfo`, `xrandr`, and GStreamer with `ximagesrc` and `jpegenc`. Check the tools and set the layout to your desktop width, desktop height, target monitor left and top offsets.
 
@@ -17,7 +32,7 @@ gst-inspect-1.0 jpegenc >/dev/null
 export SAFEHANDS_LAYOUT=4480,1440,0,210
 ```
 
-Start the task with “Open the browser” to get a new window using a dedicated profile in `~/.safehands/browser`. SafeHands verifies a new focused window on the configured display and captures its pixels directly for each observation. Keep the window in front, at its original position and size. The profile persists between sessions and may retain site data. Leave sensitive accounts signed out.
+Set `SAFEHANDS_BROWSER=chrome` and start the task with “Open the browser” to get a new window using a dedicated profile in `~/.safehands/browser`. SafeHands verifies a new focused window on the configured display and captures its pixels directly for each observation. Keep the window in front, at its original position and size. The profile persists between sessions and may retain site data. Leave sensitive accounts signed out.
 
 ### Full desktop capture
 

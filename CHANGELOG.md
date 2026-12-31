@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Reuse a bound Firefox session or focused SafeHands Chrome window. Firefox-only mode refuses to launch a different browser.
+- Normalize press and hotkey spellings before policy checks. Continue interrupted observations using the saved browser, action history and original budgets.
+
 - Launch a dedicated Chrome or Chromium window on Linux, check focus and geometry, and capture fresh window images directly. General desktop sessions reject pre-action frames.
 - Normalize unambiguous key aliases, allow a bounded wait for page loads, and retry a malformed model reply once.
 

@@ -42,7 +42,7 @@ The installer writes `safehands` and `safehands-input` to `~/.local/bin`. The po
 
 | Desktop | Setup | Verification |
 | --- | --- | --- |
-| [Linux on GNOME Wayland](docs/setup.md#linux--gnome-wayland) | Chrome or Chromium on XWayland, GStreamer, and `/dev/uinput` | Live DeepSeek browser test on two displays |
+| [Linux on GNOME Wayland](docs/setup.md#linux--gnome-wayland) | Bound Firefox with PipeWire or dedicated Chrome with XWayland, plus `/dev/uinput` | Live DeepSeek browser test on two displays |
 | [macOS](docs/setup.md#macos) | Screen Recording and Accessibility permissions | Native input still needs hardware testing |
 
 > [!WARNING]
@@ -66,6 +66,8 @@ safehands agent "Open the browser, go to github.com/mohitakki/safehands, and tel
 
 Set overrides in `~/.safehands/profile.txt`. [The permissions guide](docs/permissions.md) covers supported actions, approval IDs, backups, and undo. Some actions, including payments, have no executor.
 
+If observation fails between actions, [continue the session](docs/models.md#continue-an-interrupted-task) with `safehands continue SESSION_ID`. An explicit stop remains final.
+
 ## Stop and review
 
 Run **`safehands stop`** in a second terminal to interrupt an active task. Resuming allows new tasks. It cannot restart the stopped run or reverse input already delivered.
@@ -79,7 +81,7 @@ safehands resume    # Allow new requests when ready
 
 ## Project status
 
-Blood handles policy, step limits, repeat detection, and dispatch. The Python helper handles operating system APIs, model requests, MCP transport, and storage. On Linux, `deepseek-flash` navigated to this repository and read its description in a live browser session. The local test suite uses fixtures and requires no API key.
+Blood handles policy, step limits, repeat detection, and dispatch. The Python helper handles operating system APIs, model requests, MCP transport, and storage. On Linux, `deepseek-flash` read this repository’s description in Chrome and played a YouTube search result in an existing Firefox tab. The local test suite uses fixtures and requires no API key.
 
 Next priorities include desktop isolation, recipient verification, built-in Wayland capture, and macOS hardware tests. See the [changelog](CHANGELOG.md) or [run the test suite](CONTRIBUTING.md).
 

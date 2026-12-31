@@ -111,3 +111,42 @@ assert host.model_action({"action": "type", "text": "Return"}) == {
 assert host.model_action({"action": "click", "x": False, "y": 0}) is None
 assert host.model_action({"action": "pay", "amount": 100})["action"] == "pay"
 print("PASS model field validation and unambiguous key aliases")
+
+for spelling in ("press", "key_press", "KEYPRESS", "press_key", "hotkey"):
+    assert host.model_action(dict(action=spelling, text="ENTER")) == dict(
+        action="key", text="enter"
+    )
+assert host.model_action(dict(action="press", key="Return")) == dict(
+    action="key", text="enter"
+)
+assert host.model_action(dict(action="press", text="x", key="a")) is None
+with (
+    patch.object(host.sys, "platform", "linux"),
+    patch.dict(os.environ, SAFEHANDS_BROWSER="firefox"),
+    patch.object(host, "firefox_pid", return_value=42),
+    patch.object(host, "linux_window", None),
+    patch.object(host, "session", None),
+    patch.object(host, "attach_firefox") as attach,
+    patch.object(subprocess, "Popen", side_effect=AssertionError("unexpected launch")),
+):
+    host.browser()
+    attach.assert_called_once_with(42)
+    with patch.object(host, "firefox_pid", return_value=None):
+        try:
+            host.browser()
+        except RuntimeError as exc:
+            assert "no running Firefox" in str(exc)
+        else:
+            raise AssertionError("Firefox request silently fell back")
+print("PASS press aliases and Firefox-only mode with no launch")
+
+with (
+    patch.object(host.sys, "platform", "linux"),
+    patch.dict(os.environ, SAFEHANDS_BROWSER="auto"),
+    patch.object(host, "firefox_pid", return_value=None),
+    patch.object(host, "active_window", return_value="0x20"),
+    patch.object(host, "window_info", return_value=window),
+    patch.object(host, "monitor", return_value=(0, 210, 1920, 1080)),
+):
+    assert host.browser_choice() == "reuse:0x20:42"
+print("PASS detection of focused SafeHands Chrome in auto mode")

@@ -42,6 +42,8 @@ if __name__ == "__main__":
         return True
     def think(task,history,raw):
         assert history[0]["result"] == "DONE open-app"
+        if (ROOT/"network-error").exists():
+            raise RuntimeError("interrupted observation")
         if len(history)==1:
             if (ROOT/"lose-focus").exists():
                 (ROOT/"lost").touch()
@@ -101,3 +103,33 @@ with tempfile.TemporaryDirectory() as home:
     assert events.count("launched") == 2 and events.count("sent") == 1
     assert events.index("launched") < events.index("screen") < events.index("sent")
     print("PASS browser startup, denial, simulated Safari approval and focus loss")
+
+    (root / "lose-focus").unlink()
+    (root / "lost").unlink()
+    (root / "network-error").touch()
+    interrupted = run("y\n")
+    assert interrupted.returncode and "interrupted observation" in interrupted.stderr
+    sid = interrupted.stdout.split()[1]
+    (root / "network-error").unlink()
+
+    def resume():
+        return subprocess.run(
+            [str(binary), "continue", sid],
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=12,
+        )
+
+    resumed = resume()
+    assert resumed.returncode == 0 and "browser ready" in resumed.stdout, resumed
+    assert resume().returncode != 0
+    log = root / "sessions" / sid / "events.jsonl"
+    events = [json.loads(line)["event"] for line in log.read_text().splitlines()]
+    assert (
+        events.count("launched") == 1
+        and events.count("continued") == 1
+        and events.count("sent") == 1
+    )
+    assert len(list(log.parent.glob("*.jpg"))) == 3
+    print("PASS interrupted session re-observes without reopening or duplicating input")

@@ -6,7 +6,13 @@
 
 Begin a browser task with `Open the browser, ...` to request a browser launch before the first screenshot or model call. The normal task policy runs first. With the default profile, confirm the `open-app` request in Terminal with `y`. This launch counts as one step.
 
-On Linux, SafeHands starts a dedicated Chrome or Chromium window. Keep that window in front. The model receives fresh window images. A focus or geometry change stops input. Other desktop tasks still use the configured display feed.
+On Linux, [select a browser](setup.md#reuse-firefox-on-linux). A bound Firefox session uses the existing tab and full monitor capture. A dedicated Chrome session uses direct window capture. Keep the intended window in front.
+
+### Continue an interrupted task
+
+If a model call or screenshot fails between actions, run `safehands continue SESSION_ID` before the original deadline. The runner checks the task policy again, reloads the history and browser binding, and requests a fresh screenshot. It never automatically repeats the previous action. The original step and time limits still apply. Completed, refused, stopped, and potentially half-executed sessions cannot continue. Use `safehands replay SESSION_ID` to inspect what happened.
+
+### Safari
 
 On macOS, SafeHands opens Safari using the operating system. Keep Safari on the main display and in front. Subsequent approvals in this browser session appear in a macOS dialog. If Safari loses focus, the agent stops before sending further browser input. Use a plain URL in the task, without Markdown link syntax.
 

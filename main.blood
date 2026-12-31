@@ -202,14 +202,15 @@ test "only explicit browser launches get a startup proposal" {
 
 // Each observation is persisted before dispatch. A host phase returns 75
 // only for a successful, non-terminal step. Any other status ends the run.
-fn agent(host: std.sys.Command, task: str) -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+fn agent(host: std.sys.Command, task: str, recovering: bool) -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let steps = bounded(std.os.env("SAFEHANDS_STEPS") ?? "", 30, 100)
     let seconds = bounded(std.os.env("SAFEHANDS_SECONDS") ?? "", 300, 1800)
     let init = std.sys.command("python3")
     for i in 0..host.args.len() { std.sys.arg(mut init, host.args[i]) }
-    std.sys.arg(mut init, "_start")
+    std.sys.arg(mut init, if recovering { "_recover" } else { "_start" })
     std.sys.arg(mut init, task)
     std.sys.arg(mut init, "$seconds")
+    std.sys.arg(mut init, "$steps")
     init.stderr = .Inherit
     let started = std.sys.Process.run_status(init)?
     if !(started.status is .Code { code: 0 }) { return 1 }
@@ -220,8 +221,11 @@ fn agent(host: std.sys.Command, task: str) -> u8 needs { std.sys.Process, std.sy
     let first = phase(host, "_task", id)?
     if first != 75 { return first }
     let previous = "".clone()
+    if recovering {
+        previous = std.sys.Fs.read_text(std.path.join(folder, "last-action.json")) ?? ""
+    }
     for i in 0..steps {
-        let op = if i == 0 && starts_in_browser(task) { "_browser" } else { "_observe" }
+        let op = if !recovering && i == 0 && starts_in_browser(task) { "_browser" } else { "_observe" }
         let seen = phase(host, op, id)?
         if seen != 75 { return seen }
         let signature = std.sys.Fs.read_text(std.path.join(folder, "signature.json"))?
@@ -260,8 +264,8 @@ pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } 
     std.sys.arg(mut cmd, "-I")
     std.sys.arg(mut cmd, helper)
     std.sys.arg(mut cmd, binary)
-    if args.len() == 2 && args[0] == "agent" {
-        let status = agent(cmd,args[1])?
+    if args.len() == 2 && (args[0] == "agent" || args[0] == "continue") {
+        let status = agent(cmd,args[1],args[0]=="continue")?
         std.sys.Process.exit(status)
         return
     }
