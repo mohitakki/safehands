@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Explicit browser tasks now request a policy-checked launch before capturing the terminal. On macOS, browser sessions check Safari focus and use dialog approvals after launch.
+
 - Added a local `make check` command and guides for desktop setup, models, MCP, permissions, and contributions.
 - Added private security reporting and issue templates.
 

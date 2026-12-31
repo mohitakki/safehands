@@ -204,6 +204,7 @@ def mac(name, args):
 
 def desktop(name, args):
     if sys.platform == "darwin":
+        check_browser_focus()
         mac(name, args)
     elif sys.platform.startswith("linux"):
         linux(name, args)
@@ -427,6 +428,7 @@ def linux(name, args):
 
 
 session = None
+safari_session = False
 
 
 def start_session():
@@ -446,6 +448,74 @@ def decide(name, context):
     if value not in ("deny", "allow", "ask"):
         raise RuntimeError("policy unavailable")
     return value
+
+
+def safari_focused():
+    # NSWorkspace reports the foreground application without sending keystrokes
+    # or asking System Events to control another application.
+    script = (
+        'ObjC.import("AppKit"); '
+        "ObjC.unwrap($.NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier)"
+    )
+    bundle = subprocess.check_output(
+        ["/usr/bin/osascript", "-l", "JavaScript", "-e", script],
+        text=True,
+        timeout=2,
+    )
+    return bundle.strip() == "com.apple.Safari"
+
+
+def check_browser_focus(wait=False):
+    if not safari_session:
+        return
+    until = time.monotonic() + (8 if wait else 0)
+    while True:
+        guard()
+        if safari_focused():
+            guard()
+            return
+        if time.monotonic() >= until:
+            raise RuntimeError(
+                "Safari is not in front. Stopping before capture or input."
+            )
+        time.sleep(0.15)
+
+
+def browser_approval(action, seconds):
+    # Pass the description as data, never as AppleScript source. A terminal
+    # prompt behind Safari would require the user to change keyboard focus.
+    script = """
+    on run argv
+        activate
+        set requestText to item 1 of argv
+        set timeoutSeconds to (item 2 of argv) as integer
+        set answer to display dialog requestText with title "SafeHands" buttons {"Deny", "Allow"} default button "Deny" giving up after timeoutSeconds
+        if gave up of answer then return "Deny"
+        return button returned of answer
+    end run
+    """
+    with subprocess.Popen(
+        [
+            "/usr/bin/osascript",
+            "-e",
+            script,
+            "Allow this action?\\n" + dump(action),
+            str(seconds),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as dialog:
+        until = time.monotonic() + seconds
+        try:
+            while dialog.poll() is None:
+                guard()
+                if time.monotonic() >= until:
+                    return False
+                time.sleep(0.05)
+            return dialog.returncode == 0 and dialog.stdout.read().strip() == "Allow"
+        finally:
+            if dialog.poll() is None:
+                dialog.kill()
 
 
 def browser():
@@ -496,7 +566,9 @@ def think(task, history, raw):
         "Reply with ONE JSON object with action, its named fields and why. Use integer screenshot "
         "pixels from top left. Prefer browser shortcuts (cmd+l on darwin, ctrl+l on linux). "
         "Use open-app without parameters to open the browser before keyboard input if needed. "
-        "Stop if a terminal has focus or the intended browser is on another display. "
+        "When a browser task starts in a terminal, the only permitted first action is "
+        '{"action":"open-app"}. It launches the browser via the OS without terminal input. '
+        "If a terminal still has focus after launch, or the browser is on another display, stop. "
         "Use negative scroll amount for down. Never interact with the SafeHands terminal. "
         "Never use commands, delete, buy, or send via primitives. Declare pay, delete-file, "
         "send-message or run-command explicitly for sensitive operations. No credentials. "
@@ -563,7 +635,7 @@ def think(task, history, raw):
 
 
 def phase(op, ident, *args):
-    global deadline, session, generation
+    global deadline, session, generation, safari_session
     if op == "_start":
         start_session()
         state = dict(
@@ -582,6 +654,9 @@ def phase(op, ident, *args):
     generation = bytes.fromhex(state["generation"])
     deadline = state["deadline"]
     task, history = state["task"], state["history"]
+    safari_session = sys.platform == "darwin" and any(
+        step["result"] == "DONE open-app" for step in history
+    )
     i = len(history)
     guard()
     if op == "_task":
@@ -594,14 +669,18 @@ def phase(op, ident, *args):
             and perform(dict(action="task", target=task), gate=True) != "APPROVED task"
         ):
             return "REFUSED"
-    elif op == "_observe":
-        raw = perform(dict(action="look"))
-        if not isinstance(raw, bytes):
-            return raw
-        image = session / f"{i:03}.jpg"
-        image.write_bytes(raw)
-        audit("screen", image=image.name, size=dimensions(raw))
-        a = think(task, history, raw)
+    elif op in ("_browser", "_observe"):
+        if op == "_browser":
+            app = "Safari" if sys.platform == "darwin" else "the default browser"
+            a = dict(action="open-app", why=f"Open {app} before the first screenshot")
+        else:
+            raw = perform(dict(action="look"))
+            if not isinstance(raw, bytes):
+                return raw
+            image = session / f"{i:03}.jpg"
+            image.write_bytes(raw)
+            audit("screen", image=image.name, size=dimensions(raw))
+            a = think(task, history, raw)
         audit("proposal", step=i, action=a)
         if a["action"] == "done":
             if set(a) - {"action", "summary", "why"} or not isinstance(
@@ -770,18 +849,20 @@ def perform(a, remote=False, approved=False, gate=False):
         crop = preview(a)
         if crop:
             print("Target preview", crop)
-        print("Agent requests", dump(a), "Allow? [y/N]", flush=True)
-        until = time.monotonic() + max(
-            1, min(120, int(os.getenv("SAFEHANDS_APPROVAL_SECONDS", "30")))
-        )
-        while time.monotonic() < until:
-            guard()
-            if select.select([sys.stdin], [], [], 0.1)[0]:
-                approved = os.read(sys.stdin.fileno(), 64).strip().lower() in (
-                    b"y",
-                    b"yes",
-                )
-                break
+        seconds = max(1, min(120, int(os.getenv("SAFEHANDS_APPROVAL_SECONDS", "30"))))
+        if safari_session:
+            approved = browser_approval(a, seconds)
+        else:
+            print("Agent requests", dump(a), "Allow? [y/N]", flush=True)
+            until = time.monotonic() + seconds
+            while time.monotonic() < until:
+                guard()
+                if select.select([sys.stdin], [], [], 0.1)[0]:
+                    approved = os.read(sys.stdin.fileno(), 64).strip().lower() in (
+                        b"y",
+                        b"yes",
+                    )
+                    break
         audit("approval", action=a, approved=approved)
         if not approved:
             return "REFUSED"
@@ -790,11 +871,15 @@ def perform(a, remote=False, approved=False, gate=False):
     if gate:
         return ("APPROVED " if approved else "ALLOW ") + name
     if name == "look":
+        check_browser_focus(wait=True)
         raw = capture()
+        check_browser_focus()
         audit("captured", size=dimensions(raw))
         return raw
     # Approving in a terminal can move keyboard focus to the terminal itself.
-    if approved and name in ("key", "type", "send-message") and sys.stdin.isatty():
+    if approved and safari_session and name not in ("open-app", "write-file"):
+        check_browser_focus(wait=True)
+    elif approved and name in ("key", "type", "send-message") and sys.stdin.isatty():
         print(
             "Return focus to the intended window. Input begins in 5 seconds.",
             flush=True,
