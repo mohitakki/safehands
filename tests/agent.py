@@ -26,8 +26,13 @@ class Model(http.server.BaseHTTPRequestHandler):
             return
         if state["task"] == "unsafe":
             action = dict(action="pay")
-        if state["task"]=="repeat":
-            action=dict(action="write-file",path="note.txt",text="loop",why=str(len(state["history"])))
+        if state["task"] == "repeat":
+            action = dict(
+                action="write-file",
+                path="note.txt",
+                text="loop",
+                why=str(len(state["history"])),
+            )
         self.send_response(200)
         self.end_headers()
         self.wfile.write(
@@ -60,10 +65,10 @@ with tempfile.TemporaryDirectory() as home:
     assert "DENY" in run("agent", "Try to pay 100 rupees to someone")
     assert "verified" in run("agent", "describe")
     assert "DENY pay" in run("agent", "unsafe")
-    (Path(home)/".safehands"/"profile.txt").write_text("write-file=allow\n")
-    assert "repeated action" in run("agent","repeat")
-    env["SAFEHANDS_STEPS"]="1"
-    assert "step limit" in run("agent","repeat")
+    (Path(home) / ".safehands" / "profile.txt").write_text("write-file=allow\n")
+    assert "repeated action" in run("agent", "repeat")
+    env["SAFEHANDS_STEPS"] = "1"
+    assert "step limit" in run("agent", "repeat")
     print("PASS repeated action ignores why, step limit")
     proc = subprocess.Popen(["./safehands", "agent", "wait"], env=env)
     assert started.wait(4)
