@@ -77,14 +77,17 @@ fn profile_decision(name: str) -> str needs { std.sys.Fs, std.sys.Env } fails { 
     if std.sys.Fs.exists(file)? {
         let text = std.sys.Fs.read_text(file)?
         let lines = text.lines()
+        let found = "".clone()
         let i = 0
         while i < lines.len() {
             let parts = lines[i].split("=")
-            if parts.len() == 2 && parts[0].trim() == name {
-                return parts[1].trim().clone()
+            if parts.len() > 0 && parts[0].trim() == name {
+                if parts.len() != 2 || found.len() > 0 || parts[1].trim().len() == 0 { return "deny" }
+                found = parts[1].trim().clone()
             }
             i = i + 1
         }
+        if found.len() > 0 { return found.clone() }
     }
     decision_name(classify(parse_action(name)))
 }
@@ -115,7 +118,8 @@ fn policy() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoE
 // Classify declared intent before the first model call, and again for each
 // proposed action. Screen content is untrusted and cannot loosen a decision.
 fn intent(text: str) -> str {
-    let s = " ${std.text.ascii_lower_str(text)} "
+    let normalized = std.text.ascii_lower_str(text).replace("\n"," ").replace("\t"," ").replace("-"," ").replace("_"," ")
+    let s = " $normalized "
     let money = [" pay ", " pay:", " pay.", " pay!", " payment", " purchase", " buy ", " transfer money", "send money", "checkout", "place order", "₹"]
     for i in 0..money.len() {
         if s.contains(money[i]) { return "pay" }
@@ -134,8 +138,15 @@ fn stricter(a: str, b: str) -> str {
 }
 
 fn authorize(name: str, context: str) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    let keys = std.text.ascii_lower_str(context).trim()
+    if name == "key" && (keys.starts_with("ctrl+alt+t") || keys.starts_with("cmd+space") || keys.starts_with("cmd+shift+g")) { return "deny" }
+    if context.contains(".safehands") || context.contains("safehands-input") { return "deny" }
     let risk = intent(context)
     let base = if name == "task" { "allow" } else { resolve(name, profile_decision(name)?) }
+    if name == "send-message" {
+        let components = stricter(resolve("key", profile_decision("key")?), resolve("type", profile_decision("type")?))
+        base = stricter(base, components)
+    }
     if risk.len() == 0 { return base.clone() }
     stricter(base, resolve(risk, profile_decision(risk)?))
 }
@@ -145,6 +156,69 @@ test "sensitive intent cannot be downgraded by a primitive" {
     assert intent("Open the browser") == ""
     assert stricter("allow", "deny") == "deny"
     assert stricter("ask", "allow") == "ask"
+}
+
+fn launch(cmd: std.sys.Command) -> u8 needs { std.sys.Process } fails { std.sys.IoError } {
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit,
+        own_group: false, reset_sigpipe: true,
+    })?
+    match std.sys.IoChild.wait(move child)? {
+        .Code { code } => code,
+        _ => 1,
+    }
+}
+
+fn phase(host: std.sys.Command, op: str, id: str) -> u8 needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("python3")
+    for i in 0..host.args.len() { std.sys.arg(mut cmd, host.args[i]) }
+    std.sys.arg(mut cmd, op)
+    std.sys.arg(mut cmd, id)
+    launch(cmd)?
+}
+
+fn bounded(raw: str, fallback: u64, maximum: u64) -> u64 {
+    let n = std.num.parse_u64(raw) ?? fallback
+    if n == 0 { 1 } else if n > maximum { maximum } else { n }
+}
+
+// Each observation is persisted before dispatch. A host phase returns 75
+// only for a successful, non-terminal step. Any other status ends the run.
+fn agent(host: std.sys.Command, task: str) -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let steps = bounded(std.os.env("SAFEHANDS_STEPS") ?? "", 30, 100)
+    let seconds = bounded(std.os.env("SAFEHANDS_SECONDS") ?? "", 300, 1800)
+    let init = std.sys.command("python3")
+    for i in 0..host.args.len() { std.sys.arg(mut init, host.args[i]) }
+    std.sys.arg(mut init, "_start")
+    std.sys.arg(mut init, task)
+    std.sys.arg(mut init, "$seconds")
+    init.stderr = .Inherit
+    let started = std.sys.Process.run_status(init)?
+    if !(started.status is .Code { code: 0 }) { return 1 }
+    let id = started.stdout.trim()
+    out("Session $id\n")?
+    let state = std.path.join(std.os.env("HOME") ?? "", ".safehands")
+    let folder = std.path.join(std.path.join(state, "sessions"), id)
+    let first = phase(host, "_task", id)?
+    if first != 75 { return first }
+    let previous = "".clone()
+    for i in 0..steps {
+        let seen = phase(host, "_observe", id)?
+        if seen != 75 { return seen }
+        let signature = std.sys.Fs.read_text(std.path.join(folder, "signature.json"))?
+        if signature == previous { return phase(host, "_repeat", id)? }
+        previous = signature.clone()
+        if std.sys.Fs.exists(std.path.join(state, "STOP"))? { return phase(host, "_halt", id)? }
+        let result = phase(host, "_act", id)?
+        if result != 75 { return result }
+    }
+    phase(host, "_limit", id)?
+}
+
+test "agent budgets always bounded" {
+    assert bounded("", 30, 100) == 30
+    assert bounded("0", 30, 100) == 1
+    assert bounded("500", 30, 100) == 100
 }
 
 // Keep the transport attached to the caller's pipes. Never interpolate model
@@ -167,16 +241,19 @@ pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } 
     std.sys.arg(mut cmd, "-I")
     std.sys.arg(mut cmd, helper)
     std.sys.arg(mut cmd, binary)
-    for i in 0..args.len() { std.sys.arg(mut cmd, args[i].clone()) }
-    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
-        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit,
-        own_group: false, reset_sigpipe: true,
-    })?
-    let result = std.sys.IoChild.wait(move child)?
-    match result {
-        .Code { code } => std.sys.Process.exit(code),
-        _ => std.sys.Process.exit(1),
+    if args.len() == 2 && args[0] == "agent" {
+        let status = agent(cmd,args[1])?
+        std.sys.Process.exit(status)
+        return
     }
+    if args.len() > 0 && args[0].starts_with("_") {
+        out("invalid command\n")?
+        std.sys.Process.exit(2)
+        return
+    }
+    for i in 0..args.len() { std.sys.arg(mut cmd, args[i]) }
+    let code = launch(cmd)?
+    std.sys.Process.exit(code)
 }
 
 test "looking is always allowed" {

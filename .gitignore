@@ -3,3 +3,4 @@ safehands
 .env
 .env.*
 __pycache__/
+verification/
