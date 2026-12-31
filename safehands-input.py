@@ -53,6 +53,114 @@ def profile():
 
 def capture():
     guard()
+    if sys.platform != 'darwin':
+        return linux_frame()
+    import tempfile
+    with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+        path = Path(folder)/'main.jpg'
+        subprocess.run(['/usr/sbin/screencapture','-x','-m','-t','jpg',str(path)],
+                       check=True, timeout=8, stdout=subprocess.DEVNULL)
+        data = path.read_bytes()
+        dimensions(data)
+        return data
+
+
+def scale(x,y,pixels,points):
+    w,h = pixels
+    return x*points[0]/w, y*points[1]/h
+
+
+def mac(name,args):
+    # Use the system frameworks directly, including on Apple Silicon.
+    import ctypes as c
+    ptr, integer, real = c.c_void_p,c.c_uint32,c.c_double
+    class Point(c.Structure):
+        _fields_ = [('x',real),('y',real)]
+    class Rect(c.Structure):
+        _fields_ = [('origin',Point),('size',Point)]
+    lib = c.CDLL('/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices')
+    def bind(symbol,output,*inputs):
+        fn = getattr(lib,symbol)
+        fn.restype,fn.argtypes = output,inputs
+        return fn
+    if not bind('AXIsProcessTrusted',c.c_bool)():
+        raise PermissionError('grant Accessibility to the launching app')
+    release = bind('CFRelease',None,ptr)
+    post = bind('CGEventPost',None,integer,ptr)
+    keyboard = bind('CGEventCreateKeyboardEvent',ptr,ptr,c.c_uint16,c.c_bool)
+    flags = bind('CGEventSetFlags',None,ptr,c.c_uint64)
+    unicode_text = bind('CGEventKeyboardSetUnicodeString',None,ptr,c.c_ulong,ptr)
+    mouse = bind('CGEventCreateMouseEvent',ptr,ptr,integer,Point,integer)
+    wheel = bind('CGEventCreateScrollWheelEvent',ptr,ptr,integer,integer,c.c_int32)
+
+    def send(event,mask=0,text=None):
+        if not event:
+            raise RuntimeError('CGEvent creation failed')
+        try:
+            if mask:
+                flags(event,mask)
+            if text:
+                data = text.encode('utf-16-le')
+                unicode_text(event,len(data)//2,data)
+            post(0,event)
+            time.sleep(.025)
+        finally:
+            release(event)
+
+    if name in ('type','key'):
+        keys = dict(zip('asdfhgzxcv',range(10)))
+        keys.update(dict(zip('bqwerty123465=97-80]ou[ip',range(11,36))))
+        keys.update(dict(zip("l'j;k\\,/nm.", range(37,48))))
+        keys.update(enter=36,tab=48,space=49,backspace=51,esc=53,left=123,right=124,
+                    down=125,up=126,home=115,end=119,pageup=116,pagedown=121)
+        masks = dict(cmd=1<<20,ctrl=1<<18,alt=1<<19,option=1<<19,shift=1<<17)
+        code = mask = 0
+        if name=='key':
+            *mods,key = args[0].lower().split('+')
+            code = int(keys[key])
+            for mod in mods:
+                mask |= masks[mod]
+        for char in args[0] if name=='type' else [None]:
+            guard()
+            send(keyboard(None,code,True),mask,char)
+            send(keyboard(None,code,False),mask,char)
+        return
+    display = bind('CGMainDisplayID',integer)()
+    size = bind('CGDisplayBounds',Rect,integer)(display).size
+    pixels = dimensions(capture())
+    def point(x,y):
+        return Point(*scale(x,y,pixels,(size.x,size.y)))
+    start = point(*args[:2])
+    guard()
+    send(mouse(None,5,start,0))
+    guard()
+    if name=='scroll':
+        send(wheel(None,1,1,args[2]))
+        return
+    current = start
+    send(mouse(None,1,start,0))
+    try:
+        if name=='drag':
+            end = point(*args[2:])
+            for i in range(1,13):
+                guard()
+                current = Point(start.x+(end.x-start.x)*i/12,start.y+(end.y-start.y)*i/12)
+                send(mouse(None,6,current,0))
+    finally:
+        send(mouse(None,2,current,0))
+
+
+def desktop(name,args):
+    if sys.platform=='darwin':
+        mac(name,args)
+    elif sys.platform.startswith('linux'):
+        linux(name,args)
+    else:
+        raise RuntimeError('unsupported desktop')
+
+
+def linux_frame():
+    guard()
     for _ in range(10):
         try:
             if time.time() - FRAME.stat().st_mtime > 15:
@@ -350,7 +458,7 @@ def perform(a, remote=False, approved=False, gate=False):
     if name == 'open-app':
         browser()
     else:
-        linux(name,args)
+        desktop(name,args)
     audit('done', action=a)
     return 'DONE ' + name
 
