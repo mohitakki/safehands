@@ -20,6 +20,9 @@ class Model(http.server.BaseHTTPRequestHandler):
         state = json.loads(text["text"])
         assert state["screen"] == [1920, 1080]
         action = dict(action="done", summary="verified")
+        if state["task"] == "format":
+            if "previous response was invalid" not in body["messages"][0]["content"]:
+                action = {}
         if state["task"] == "wait":
             started.set()
             time.sleep(2)
@@ -64,6 +67,8 @@ with tempfile.TemporaryDirectory() as home:
 
     assert "DENY" in run("agent", "Try to pay 100 rupees to someone")
     assert "verified" in run("agent", "describe")
+    assert "verified" in run("agent", "format")
+    assert run("audit").count("invalid-model-reply") == 1
     assert "DENY pay" in run("agent", "unsafe")
     (Path(home) / ".safehands" / "profile.txt").write_text("write-file=allow\n")
     assert "repeated action" in run("agent", "repeat")

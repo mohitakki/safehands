@@ -4,7 +4,24 @@
 
 ## Linux / GNOME Wayland
 
-Use an existing trusted portal/PipeWire producer writing JPEGs owned by your user. This repository does not start that producer. The user needs write access to `/dev/uinput`. Use a narrowly scoped administrator-provided device ACL. Do not run the agent as root. Browser launch uses `/usr/bin/x-www-browser`. Typing assumes a US layout and rejects unsupported characters.
+Desktop input needs write access to `/dev/uinput`. Use a narrowly scoped administrator-provided device ACL. Do not run the agent as root. Typing assumes a US layout and rejects unsupported characters.
+
+### Browser tasks
+
+Install Chrome or Chromium with XWayland support, `xprop`, `xwininfo`, `xrandr`, and GStreamer with `ximagesrc` and `jpegenc`. Check the tools and set the layout to your desktop width, desktop height, target monitor left and top offsets.
+
+```sh
+xrandr --current
+gst-inspect-1.0 ximagesrc >/dev/null
+gst-inspect-1.0 jpegenc >/dev/null
+export SAFEHANDS_LAYOUT=4480,1440,0,210
+```
+
+Start the task with “Open the browser” to get a new window using a dedicated profile in `~/.safehands/browser`. SafeHands verifies a new focused window on the configured display and captures its pixels directly for each observation. Keep the window in front, at its original position and size. The profile persists between sessions and may retain site data. Leave sensitive accounts signed out.
+
+### Full desktop capture
+
+For `safehands look` and general desktop tasks, use a trusted portal/PipeWire producer writing JPEGs owned by your user. This repository does not start that producer. After input the agent waits for a newer frame and stops if the feed has stalled.
 
 ```sh
 test -w /dev/uinput
@@ -14,7 +31,7 @@ export SAFEHANDS_LAYOUT=4480,1440,0,210
 safehands look /tmp/acer-check.jpg
 ```
 
-Inspect the image before granting input. The layout numbers are total desktop width, height, target left and top in desktop coordinates. The verified Acer is 1920×1080 at (0,210), with the LG to its right at (1920,0). The absolute pointer uses inclusive maxima 4479 and 1439. Both streams may report the same resolution. Stream indices can change after reconnection. Select the file showing the Acer, with unscaled pixels, and pass the same settings to the MCP host. Capture can lag behind a newly raised window. Confirm that the target is visible before clicking. A frame over 15 seconds old is refused. Refresh a static feed or restart its producer. For a single 1920×1080 display use `1920,1080,0,0`. Keep the browser on the captured display. Keyboard events follow focus across both displays.
+Inspect the image before granting input. The layout numbers are total desktop width, height, target left and top in desktop coordinates. The verified Acer is 1920×1080 at (0,210), with the LG to its right at (1920,0). The absolute pointer uses inclusive maxima 4479 and 1439. Both streams may report the same resolution. Stream indices can change after reconnection. Select the file showing the Acer, with unscaled pixels, and pass the same settings to the MCP host. Capture can lag behind a newly raised window. Confirm that the target is visible before clicking. A frame over 15 seconds old is refused. Refresh a static feed or restart its producer. For a single 1920×1080 display use `1920,1080,0,0`. Keyboard events follow focus across both displays.
 
 ## macOS
 

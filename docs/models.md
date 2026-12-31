@@ -1,10 +1,12 @@
 # Run a task with a vision model
 
-[Set up screen capture](setup.md) and [review permissions](permissions.md) first. The provider receives the entire captured display, task and action history. Keep secrets off screen. The DeepSeek examples still need live provider verification.
+[Set up screen capture](setup.md) and [review permissions](permissions.md) first. The provider receives screenshots, the task and action history. Keep secrets off screen. The repository-description example has been verified with DeepSeek Flash on Linux.
 
 ## Starting from Terminal
 
 Begin a browser task with `Open the browser, ...` to request a browser launch before the first screenshot or model call. The normal task policy runs first. With the default profile, confirm the `open-app` request in Terminal with `y`. This launch counts as one step.
+
+On Linux, SafeHands starts a dedicated Chrome or Chromium window. Keep that window in front. The model receives fresh window images. A focus or geometry change stops input. Other desktop tasks still use the configured display feed.
 
 On macOS, SafeHands opens Safari using the operating system. Keep Safari on the main display and in front. Subsequent approvals in this browser session appear in a macOS dialog. If Safari loses focus, the agent stops before sending further browser input. Use a plain URL in the task, without Markdown link syntax.
 

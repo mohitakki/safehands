@@ -21,4 +21,4 @@ An application can give ordinary clicks and keystrokes sensitive effects. A page
 
 ## Data handling
 
-In agent mode the selected endpoint receives screenshots, the task, and action history. MCP clients can request screenshots and the audit log. Local files in `~/.safehands/` can include typed text, approval previews, screenshots, backups, and model output. The runtime does not encrypt or automatically expire these files. Review them before sharing anything.
+In agent mode the selected endpoint receives screenshots, the task, and action history. Linux browser sessions capture the dedicated window. General desktop sessions can include the entire display. The dedicated Chrome profile retains browser state and does not isolate the OS account. MCP clients can request screenshots and the audit log. Local files in `~/.safehands/` can include typed text, approval previews, screenshots, backups, and model output. The runtime does not encrypt or automatically expire these files. Review them before sharing anything.

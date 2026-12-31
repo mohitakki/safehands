@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Launch a dedicated Chrome or Chromium window on Linux, check focus and geometry, and capture fresh window images directly. General desktop sessions reject pre-action frames.
+- Normalize unambiguous key aliases, allow a bounded wait for page loads, and retry a malformed model reply once.
+
 - Explicit browser tasks now request a policy-checked launch before capturing the terminal. On macOS, browser sessions check Safari focus and use dialog approvals after launch.
 
 - Added a local `make check` command and guides for desktop setup, models, MCP, permissions, and contributions.

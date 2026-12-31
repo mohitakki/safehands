@@ -42,7 +42,7 @@ The installer writes `safehands` and `safehands-input` to `~/.local/bin`. The po
 
 | Desktop | Setup | Verification |
 | --- | --- | --- |
-| [Linux on GNOME Wayland](docs/setup.md#linux--gnome-wayland) | Existing PipeWire JPEG feed and access to `/dev/uinput` | Live input tested on two displays |
+| [Linux on GNOME Wayland](docs/setup.md#linux--gnome-wayland) | Chrome or Chromium on XWayland, GStreamer, and `/dev/uinput` | Live DeepSeek browser test on two displays |
 | [macOS](docs/setup.md#macos) | Screen Recording and Accessibility permissions | Native input still needs hardware testing |
 
 > [!WARNING]
@@ -50,7 +50,7 @@ The installer writes `safehands` and `safehands-input` to `~/.local/bin`. The po
 
 ## Run an agent
 
-**From the terminal** — [Connect a vision model](docs/models.md) and give the agent a task. The provider receives the captured display, task, and action history.
+**From the terminal** — [Connect a vision model](docs/models.md) and give the agent a task. The provider receives screenshots, the task, and action history.
 
 ```sh
 safehands agent "Open the browser, go to github.com/mohitakki/safehands, and tell me the repo description"
@@ -79,7 +79,7 @@ safehands resume    # Allow new requests when ready
 
 ## Project status
 
-Blood handles policy, step limits, repeat detection, and dispatch. The Python helper handles operating system APIs, model requests, MCP transport, and storage. The agent loop has been exercised with a local model fixture. Live DeepSeek acceptance testing is pending.
+Blood handles policy, step limits, repeat detection, and dispatch. The Python helper handles operating system APIs, model requests, MCP transport, and storage. On Linux, `deepseek-flash` navigated to this repository and read its description in a live browser session. The local test suite uses fixtures and requires no API key.
 
 Next priorities include desktop isolation, recipient verification, built-in Wayland capture, and macOS hardware tests. See the [changelog](CHANGELOG.md) or [run the test suite](CONTRIBUTING.md).
 
