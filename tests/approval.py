@@ -58,3 +58,5 @@ with tempfile.TemporaryDirectory() as home:
     print(
         "PASS inspect, status, single use, deny, policy recheck, terminal yes and timeout"
     )
+    assert "stdin is closed" in run("gate", "open-app", "browser")
+    assert '"event":"approval-unavailable"' in run("audit")

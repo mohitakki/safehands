@@ -1174,8 +1174,9 @@ def phase(op, ident, *args):
     safari_session = sys.platform == "darwin" and any(
         step["result"] == "DONE open-app" for step in history
     )
-    if sys.platform.startswith("linux") and any(
-        step["result"] == "DONE open-app" for step in history
+    if sys.platform.startswith("linux") and (
+        state.get("bound_firefox")
+        or any(step["result"] == "DONE open-app" for step in history)
     ):
         linux_window = json.loads((session / "window.json").read_text())
     i = len(history)
@@ -1201,13 +1202,29 @@ def phase(op, ident, *args):
             and perform(dict(action="task", target=task), gate=True) != "APPROVED task"
         ):
             return "REFUSED"
+        if (
+            sys.platform.startswith("linux")
+            and os.getenv("SAFEHANDS_BROWSER") == "firefox"
+            and linux_window is None
+            and not history
+        ):
+            # Explicit Firefox mode can only observe an existing bound window.
+            policy = profile()
+            if policy["look"] != "allow" or policy["open-app"] == "deny":
+                audit("halt", reason="Firefox attachment blocked by profile")
+                return "DENY Firefox attachment"
+            chosen = browser_choice()
+            if not chosen.startswith("firefox:"):
+                raise RuntimeError("expected existing Firefox")
+            attach_firefox(int(chosen.split(":")[1]))
+            state["bound_firefox"] = True
         checkpoint("ready")
     elif op in ("_browser", "_observe"):
         if i >= state["limit"]:
             checkpoint("limit")
             audit("halt", reason="step limit")
             return "STOPPED step limit"
-        if op == "_browser":
+        if op == "_browser" and not state.get("bound_firefox"):
             chosen = browser_choice()
             (session / "browser-choice").write_text(chosen)
             why = (
@@ -1253,7 +1270,11 @@ def phase(op, ident, *args):
             audit("wait", step=i)
             result = "DONE wait"
         else:
-            result = perform(a) if a["action"] != "look" else "STOPPED redundant look"
+            result = (
+                perform(a, task=task)
+                if a["action"] != "look"
+                else "STOPPED redundant look"
+            )
         history.append(dict(action=a, result=result))
         audit("step", step=i, result=result)
         if not result.startswith("DONE "):
@@ -1374,11 +1395,47 @@ def undo():
         return "RESTORED " + str(path)
 
 
-def perform(a, remote=False, approved=False, gate=False):
-    name = a["action"]
-    decision = decide(
-        name, " ".join(str(a.get(k, "")) for k in ("text", "why", "target"))
+def policy_context(a, task):
+    """Disambiguate search submission only for a user-requested browser search."""
+    why = str(a.get("why", ""))
+    if not task or "submit" not in why.lower():
+        return " ".join((str(a.get("text", "")), why, str(a.get("target", ""))))
+    words = re.findall(r"\w+", why.lower())
+    # A quoted query must come from the task. Only navigation vocabulary
+    # is accepted around it, so mixed intents still go through unchanged.
+    navigation = set(
+        "submit search query the this existing requested entered current typed "
+        "for to and so it now contains in on box field bar button icon magnifying "
+        "glass press hit enter click view show get see results".split()
     )
+    query = re.search(r"\bsearch for (.+?)(?: and |[.?!]|$)", task.lower())
+    if query:
+        navigation.update(re.findall(r"\w+", query[1]))
+    if (
+        (linux_window or safari_session)
+        and (
+            a["action"] == "click"
+            or (a["action"] == "key" and a.get("text") == "enter")
+        )
+        and re.search(r"\bsearch\b", task, re.I)
+        and words.count("submit") == 1
+        and ("search" in words or "query" in words)
+        and set(words) <= navigation
+        and not re.search(
+            r"\b(form|message|comment|post|email|reply|subscribe|upload|login|password|order|review|feedback|application|report|chat|submit)\b",
+            task,
+            re.I,
+        )
+    ):
+        # Keep every other risk word and the primitive's own policy intact.
+        why = re.sub(r"\bsubmit\b", "search", why, count=1, flags=re.I)
+    return " ".join((str(a.get("text", "")), why, str(a.get("target", ""))))
+
+
+def perform(a, remote=False, approved=False, gate=False, task=""):
+    name = a["action"]
+    context = policy_context(a, task)
+    decision = decide(name, context)
     if name == "write-file":
         try:
             destination(a.get("path", a.get("target", "")))
@@ -1421,15 +1478,16 @@ def perform(a, remote=False, approved=False, gate=False):
             while time.monotonic() < until:
                 guard()
                 if select.select([sys.stdin], [], [], 0.1)[0]:
-                    approved = os.read(sys.stdin.fileno(), 64).strip().lower() in (
-                        b"y",
-                        b"yes",
-                    )
+                    answer = os.read(sys.stdin.fileno(), 64)
+                    if not answer:
+                        audit("approval-unavailable", action=a, reason="stdin closed")
+                        return "REFUSED approval required but stdin is closed"
+                    approved = answer.strip().lower() in (b"y", b"yes")
                     break
         audit("approval", action=a, approved=approved)
         if not approved:
             return "REFUSED"
-        return perform(a, approved=True, gate=gate)
+        return perform(a, approved=True, gate=gate, task=task)
     guard()
     if gate:
         return ("APPROVED " if approved else "ALLOW ") + name
@@ -1458,9 +1516,7 @@ def perform(a, remote=False, approved=False, gate=False):
             guard()
             time.sleep(0.05)
     with exclusive():
-        fresh = decide(
-            name, " ".join(str(a.get(k, "")) for k in ("text", "why", "target"))
-        )
+        fresh = decide(name, context)
         if fresh == "deny" or (fresh == "ask" and not approved):
             audit("policy changed", action=a, decision=fresh)
             return "DENY " + name

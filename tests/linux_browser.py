@@ -150,3 +150,64 @@ with (
 ):
     assert host.browser_choice() == "reuse:0x20:42"
 print("PASS detection of focused SafeHands Chrome in auto mode")
+
+with (
+    tempfile.TemporaryDirectory() as home,
+    patch.dict(os.environ, HOME=home),
+    patch.object(host, "linux_window", window),
+):
+    root = Path(home) / ".safehands"
+    root.mkdir()
+    policy = root / "profile.txt"
+    policy.write_text("click=allow\n")
+    task = (
+        "Open YouTube, search for blood programming language and play the first video."
+    )
+    enter = dict(
+        action="key",
+        text="enter",
+        why="The search box now contains the requested query, so submit it to view the results.",
+    )
+    click = dict(
+        action="click",
+        x=100,
+        y=200,
+        why="Submit the existing search query for blood programming language",
+    )
+
+    def decision(action, request=task):
+        return host.decide(action["action"], host.policy_context(action, request))
+
+    assert decision(enter) == decision(click) == "allow"
+    assert decision(enter, "Visit YouTube") == "ask"
+    assert decision(click, "Search for a comment and reply") == "ask"
+    assert decision(dict(click, why="Submit the search form")) == "ask"
+    assert decision(dict(click, why="Submit the query and send a message")) == "ask"
+    assert decision(dict(click, why="Submit the search and pay now")) == "deny"
+    policy.write_text("click=ask\nkey=deny\n")
+    assert decision(click) == "ask"
+    assert decision(enter) == "deny"
+print("PASS search intent preserves primitive and sensitive action policies")
+
+with (
+    tempfile.TemporaryDirectory() as home,
+    patch.dict(os.environ, HOME=home, SAFEHANDS_BROWSER="firefox"),
+    patch.object(host.sys, "platform", "linux"),
+    patch.object(host, "ROOT", Path(home)),
+    patch.object(host, "LOG", Path(home) / "audit.log"),
+    patch.object(host, "linux_window", None),
+    patch.object(host, "firefox_pid", return_value=42),
+    patch.object(host, "attach_firefox") as attach,
+    patch.object(host, "perform", return_value="DENY look") as perform,
+):
+    ident = host.phase("_start", "Open the browser", "30", "5")
+    try:
+        host.phase("_task", ident)
+    except SystemExit as exc:
+        assert exc.code == 75
+    attach.assert_called_once_with(42)
+    (host.session / "window.json").write_text(host.dump(dict(kind="firefox", pid=42)))
+    assert host.phase("_browser", ident) == "DENY look"
+    perform.assert_called_once_with(dict(action="look"))
+    assert host.linux_window["pid"] == 42
+print("PASS explicit Firefox reuse starts with observation and preserves binding")

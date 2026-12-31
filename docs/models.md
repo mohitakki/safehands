@@ -6,7 +6,7 @@
 
 Begin a browser task with `Open the browser, ...` to request a browser launch before the first screenshot or model call. The normal task policy runs first. With the default profile, confirm the `open-app` request in Terminal with `y`. This launch counts as one step.
 
-On Linux, [select a browser](setup.md#reuse-firefox-on-linux). A bound Firefox session uses the existing tab and full monitor capture. A dedicated Chrome session uses direct window capture. Keep the intended window in front.
+On Linux, [select a browser](setup.md#reuse-firefox-on-linux). With `SAFEHANDS_BROWSER=firefox`, the agent attaches before the first observation without a launch prompt. This requires `look=allow` and respects `open-app=deny`. A bound Firefox session uses the existing tab and full monitor capture. A dedicated Chrome session uses direct window capture. Keep the intended window in front.
 
 ### Continue an interrupted task
 
@@ -39,3 +39,5 @@ For another compatible vision endpoint set `SAFEHANDS_API_BASE` (for example `ht
 ## Run limits
 
 Limits default to 30 steps and 300 seconds. Set `SAFEHANDS_STEPS` (1–100) and `SAFEHANDS_SECONDS` (1–1800). Consecutive identical proposals stop before the second input, even if the reason changes. A shared lock spaces desktop operations by at least 300 ms.
+
+In an attached browser, submitting a requested search with Enter or a click follows the key or click policy. Mixed requests such as submitting a form still require the corresponding approval. If a required terminal prompt encounters closed input, the agent stops and records that approval was unavailable.
