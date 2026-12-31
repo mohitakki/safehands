@@ -109,8 +109,8 @@ def mac(name,args):
 
     if name in ('type','key'):
         keys = dict(zip('asdfhgzxcv',range(10)))
-        keys.update(dict(zip('bqwerty123465=97-80]ou[ip',range(11,36))))
-        keys.update(dict(zip("l'j;k\\,/nm.", range(37,48))))
+        keys.update(dict(zip('bqweryt123465=97-80]ou[ip',range(11,36))))
+        keys.update(dict(zip("lj'k;\\,/nm.", range(37,48))))
         keys.update(enter=36,tab=48,space=49,backspace=51,esc=53,left=123,right=124,
                     down=125,up=126,home=115,end=119,pageup=116,pagedown=121)
         masks = dict(cmd=1<<20,ctrl=1<<18,alt=1<<19,option=1<<19,shift=1<<17)
@@ -163,7 +163,9 @@ def linux_frame():
     guard()
     for _ in range(10):
         try:
-            if time.time() - FRAME.stat().st_mtime > 15:
+            if time.time() - FRAME.stat().st_mtime > 15 and not (
+                FRAME.parent == Path('/tmp/screen-frames') and
+                any(time.time()-f.stat().st_mtime < 15 for f in FRAME.parent.glob('screen*.jpg'))):
                 raise RuntimeError('stale screen feed')
             raw = FRAME.read_bytes()
             if raw.startswith(b'\xff\xd8') and raw.endswith(b'\xff\xd9'):
@@ -367,7 +369,7 @@ def think(task, history, raw):
         guard()
         time.sleep(.05)
     guard()
-    action = json.loads(future.result())
+    action = strict_json(future.result())
     if not isinstance(action,dict) or not isinstance(action.get('action'),str):
         raise ValueError('model must return one action')
     return action
@@ -594,45 +596,113 @@ def tool(name,a):
     raise ValueError('unknown tool')
 
 
+TOOLS = {
+    'do':'Execute one action. click x y, scroll x y amount, drag x1 y1 x2 y2, key/type text, open-app (browser). Wait on ASK using status.',
+    'check':'Classify an action under the current profile.',
+    'status':'Poll a human approval by id. Do not resubmit the action.',
+    'look':'Capture the configured display and return dimensions and JPEG pixels.',
+    'audit':'Read the local decision log.',
+    'stop':'Stop desktop actions and cancel pending requests.',
+    'resume':'Request a restart. Requires a human to run safehands resume locally.',
+    'profile':'Read effective permissions.',
+}
+
+
 def schemas():
-    fields = dict.fromkeys('x y x1 y1 x2 y2 amount'.split(),'integer')
-    fields.update(action='string',text='string')
-    for name, props, required in [('do',fields,['action']),('check',{'action':'string'},['action']),
-                                  ('status',{'id':'string'},['id']),('look',{},[]),('audit',{},[])]:
-        yield dict(name='safehands_'+name,inputSchema=dict(type='object',required=required,
-                   properties={k:dict(type=v) for k,v in props.items()},additionalProperties=False))
+    for name, description in TOOLS.items():
+        fields = {}
+        if name in ('do','check'):
+            fields['action']='string'
+        if name=='status':
+            fields['id']='string'
+        required = list(fields)
+        if name=='do':
+            fields.update(dict.fromkeys('x y x1 y1 x2 y2 amount'.split(),'integer'))
+            fields.update(text='string',why='string')
+        yield dict(name='safehands_'+name,description=description,
+                   inputSchema=dict(type='object',required=required,
+                   properties={k:dict(type=v) for k,v in fields.items()},additionalProperties=False))
+
+
+def call(p):
+    spec = next((s for s in schemas() if s['name']==p.get('name')),None)
+    if not spec:
+        raise ValueError('unknown tool')
+    schema = spec['inputSchema']
+    a = p.get('arguments',{})
+    if not isinstance(a,dict) or not set(schema['required'])<=a.keys()<=schema['properties'].keys():
+        raise ValueError('invalid tool arguments')
+    for k,v in a.items():
+        if type(v) != {'string':str,'integer':int}[schema['properties'][k]['type']]:
+            raise ValueError('invalid '+k)
+    name = p['name']
+    audit('tool',name=name)
+    if name=='safehands_profile':
+        return subprocess.check_output([BINARY,'profile'],text=True)
+    if name=='safehands_stop':
+        return cli('stop')
+    if name=='safehands_resume':
+        return 'ASK human must run safehands resume' if STOP.exists() else 'already running'
+    if name in ('safehands_do','safehands_look'):
+        for item in PENDING.iterdir():
+            if len(item.name)==32:
+                state = approval(item.name,'status')
+                if state.startswith('ASK'):
+                    return state
+    return tool(name,a)
+
+
+def strict_json(raw):
+    def invalid(value):
+        raise ValueError('invalid JSON number')
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result)!=len(pairs):
+            raise ValueError('duplicate JSON field')
+        return result
+    return json.loads(raw,parse_constant=invalid,object_pairs_hook=unique)
 
 
 def serve():
-    for line in sys.stdin:
+    for line in sys.stdin.buffer:
         response = dict(jsonrpc='2.0',id=None)
         code = -32700
         try:
-            r = json.loads(line)
+            r = strict_json(line)
             code = -32600
-            if not isinstance(r,dict) or r.get('jsonrpc')!='2.0' or not isinstance(r.get('method'),str):
+            if (not isinstance(r,dict) or r.get('jsonrpc')!='2.0' or
+                not isinstance(r.get('method'),str) or type(r.get('id')) not in (str,int,type(None))):
                 raise ValueError('invalid request')
             if 'id' not in r:
                 continue
             response['id'] = r['id']
             method = r['method']
+            p = r.get('params',{})
+            code = -32602
+            if not isinstance(p,dict):
+                raise ValueError('invalid params')
             if method == 'initialize':
-                result = dict(protocolVersion='2024-11-05',capabilities=dict(tools={}),
+                version = p.get('protocolVersion')
+                if version not in ('2024-11-05','2025-03-26','2025-06-18','2025-11-25'):
+                    version='2024-11-05'
+                result = dict(protocolVersion=version,capabilities=dict(tools={}),
                               serverInfo=dict(name='safehands',version='0.3.0'))
             elif method == 'ping':
                 result = {}
             elif method == 'tools/list':
                 result = dict(tools=list(schemas()))
             elif method == 'tools/call':
-                code = -32602
-                p = r['params']
-                result = dict(content=content(tool(p['name'],p.get('arguments',{}))))
+                try:
+                    result = dict(content=content(call(p)))
+                except (RuntimeError,OSError,subprocess.SubprocessError) as exc:
+                    audit('error',error=str(exc))
+                    result = dict(content=content(str(exc)),isError=True)
             else:
                 code = -32601
                 raise ValueError('method not found')
             response['result'] = result
         except Exception as exc:
-            audit('error', error=str(exc))
+            audit('error',error=str(exc))
             response['error'] = dict(code=code,message=str(exc))
         print(dump(response),flush=True)
 
