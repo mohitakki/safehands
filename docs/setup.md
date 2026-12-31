@@ -1,0 +1,35 @@
+# Desktop setup
+
+[Install SafeHands](../README.md#quickstart) first. Use a separate test account. Keep a second terminal ready for `safehands stop`.
+
+## Linux / GNOME Wayland
+
+Use an existing trusted portal/PipeWire producer writing JPEGs owned by your user. This repository does not start that producer. The user needs write access to `/dev/uinput`. Use a narrowly scoped administrator-provided device ACL. Do not run the agent as root. Browser launch uses `/usr/bin/x-www-browser`. Typing assumes a US layout and rejects unsupported characters.
+
+```sh
+test -w /dev/uinput
+xrandr | grep ' connected'
+export SAFEHANDS_FRAME=/tmp/screen-frames/screen0.jpg
+export SAFEHANDS_LAYOUT=4480,1440,0,210
+safehands look /tmp/acer-check.jpg
+```
+
+Inspect the image before granting input. The layout numbers are total desktop width, height, target left and top in desktop coordinates. The verified Acer is 1920×1080 at (0,210), with the LG to its right at (1920,0). The absolute pointer uses inclusive maxima 4479 and 1439. Both streams may report the same resolution. Stream indices can change after reconnection. Select the file showing the Acer, with unscaled pixels, and pass the same settings to the MCP host. Capture can lag behind a newly raised window. Confirm that the target is visible before clicking. A frame over 15 seconds old is refused. Refresh a static feed or restart its producer. For a single 1920×1080 display use `1920,1080,0,0`. Keep the browser on the captured display. Keyboard events follow focus across both displays.
+
+## macOS
+
+Open Apple menu → System Settings → Privacy & Security. Under [Screen & System Audio Recording](https://support.apple.com/guide/mac-help/control-access-screen-system-audio-recording-mchld6aa7d23/mac), enable Terminal or the application that launches SafeHands. Under [Accessibility](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac), add and enable the same trusted host using +. Approve the specific executable if macOS prompts for it. Quit and reopen the host. Repeat for each MCP host you use.
+
+```sh
+unset SAFEHANDS_FRAME
+safehands look /tmp/mac-check.jpg
+open /tmp/mac-check.jpg
+```
+
+Check that app contents are visible. The helper uses screencapture on the main display and maps JPEG pixels to CoreGraphics points using the actual display bounds. Input uses CGEvent via ctypes. No Swift build or cliclick required. Safari is the browser target. Use cmd+l on Mac and ctrl+l on Linux. Native macOS behavior still needs hardware verification.
+
+## Upgrading
+
+Re-run `./install.sh` and restart your MCP clients. The installer replaces both executables individually under `~/.local/bin`. Earlier builds used an empty STOP file for “off”. If you find a legacy empty file and are ready to allow new requests, run `safehands resume`.
+
+Next, [connect a model](models.md) or [configure an MCP client](mcp.md).

@@ -1,0 +1,36 @@
+name: Bug report
+description: Report a reproducible problem with SafeHands.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use [private reporting](https://github.com/mohitakki/safehands/security/advisories/new) for vulnerabilities.
+        Remove keys, personal data, screenshots and raw logs.
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and client
+      description: Include the desktop environment, monitor layout or MCP client if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use a harmless test window and synthetic data.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and actual behavior
+      description: Include the policy decision and a sanitized error message if available.
+    validations:
+      required: true

@@ -1,0 +1,14 @@
+# Changelog
+
+## Unreleased
+
+- Added a local `make check` command and guides for desktop setup, models, MCP, permissions, and contributions.
+- Added private security reporting and issue templates.
+
+## [0.3.0](https://github.com/mohitakki/safehands/tree/d7fd57fa5327015ccb25c37443d6a6729866b22f) · 2026-12-31
+
+- Added a bounded vision agent loop with session screenshots, replay, and repeated-action detection.
+- Added expiring MCP approvals and a persistent stdio server with eight tools.
+- Fixed key, scroll, drag, and absolute pointer input on the tested two-monitor Linux layout.
+- Added macOS screen capture and CoreGraphics input. Native verification is pending.
+- Added serialized input, limited document writes, backups, and undo.

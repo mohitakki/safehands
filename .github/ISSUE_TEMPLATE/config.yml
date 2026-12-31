@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Private security report
+    url: https://github.com/mohitakki/safehands/security/advisories/new
+    about: Report policy bypasses and data exposure privately.
