@@ -1,7 +1,8 @@
 namespace safehands
 
-// SafeHands core policy: every agent action is classified before it runs.
-// Allow = safe to run, Ask = human must approve, Deny = never.
+// SafeHands: safety layer for computer-use agents.
+// Every action is classified Allow / Ask / Deny before it runs,
+// and every decision is written to an audit log.
 
 @derive(Copy)
 pub enum Action {
@@ -47,15 +48,86 @@ pub fn decision_name(d: Decision) -> str {
     }
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("SafeHands: agent ko computer do, chaabi tumhare paas rakho.\n")?
-    std.sys.Stdio.write_out("look=")?
-    std.sys.Stdio.write_out(decision_name(classify(Action.Look)))?
-    std.sys.Stdio.write_out(" click=")?
-    std.sys.Stdio.write_out(decision_name(classify(Action.Click)))?
-    std.sys.Stdio.write_out(" pay=")?
-    std.sys.Stdio.write_out(decision_name(classify(Action.Pay)))?
-    std.sys.Stdio.write_out("\n")?
+pub fn parse_action(name: str) -> Action {
+    if name == "look" { Action.Look }
+    else if name == "click" { Action.Click }
+    else if name == "type" { Action.Type }
+    else if name == "open-app" { Action.OpenApp }
+    else if name == "read-file" { Action.ReadFile }
+    else if name == "write-file" { Action.WriteFile }
+    else if name == "delete-file" { Action.DeleteFile }
+    else if name == "send-message" { Action.SendMessage }
+    else if name == "pay" { Action.Pay }
+    else { Action.RunCommand }
+}
+
+fn out(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(s)?
+}
+
+fn audit(line: str) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let home = std.os.env("HOME") ?? "/tmp"
+    let dir = std.path.join(home, ".safehands")
+    std.sys.Fs.make_dir_all(dir)?
+    let file = std.path.join(dir, "audit.log")
+    let old = if std.sys.Fs.exists(file) ?? false { std.sys.Fs.read_text(file) ?? "" } else { "" }
+    std.sys.write_text(file, "$old$line\n")?
+}
+
+fn read_line() -> str needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    let n = std.sys.Stdio.read_in(mut buf)?
+    if n == 0 { "" } else { buf.to_str() ?? "" }
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() == 0 {
+        out("SafeHands: agent ko computer do, chaabi tumhare paas rakho.\n")?
+        out("usage: safehands check <action> | gate <action> <what> | look <out.png> | audit\n")?
+        out("actions: look click type open-app read-file write-file delete-file send-message pay run-command\n")?
+    } else if args[0] == "check" {
+        let name = if args.len() > 1 { args[1] } else { "look" }
+        out(decision_name(classify(parse_action(name))))?
+        out("\n")?
+    } else if args[0] == "gate" {
+        let name = if args.len() > 1 { args[1] } else { "click" }
+        let what = if args.len() > 2 { args[2] } else { "" }
+        let d = classify(parse_action(name))
+        if decision_name(d) == "allow" {
+            out("ALLOW $name $what\n")?
+            audit("allow $name $what")?
+        } else if decision_name(d) == "deny" {
+            out("DENY $name $what\n")?
+            audit("deny $name $what")?
+        } else {
+            out("Agent wants: $name $what\nAllow? [y/N] ")?
+            let answer = read_line()?.trim()
+            if answer == "y" || answer == "Y" || answer == "yes" {
+                out("APPROVED $name $what\n")?
+                audit("approved $name $what")?
+            } else {
+                out("REFUSED $name $what\n")?
+                audit("refused $name $what")?
+            }
+        }
+    } else if args[0] == "look" {
+        let file = if args.len() > 1 { args[1] } else { "/tmp/safehands-screen.png" }
+        out("note: screen capture needs desktop permission; use phone-remote frames for now
+")?
+        out("screenshot -> $file\n")?
+        audit("allow look $file")?
+    } else if args[0] == "audit" {
+        let home = std.os.env("HOME") ?? "/tmp"
+        let file = std.path.join(std.path.join(home, ".safehands"), "audit.log")
+        if std.sys.Fs.exists(file) ?? false {
+            out(std.sys.Fs.read_text(file) ?? "")?
+        } else {
+            out("no audit log yet\n")?
+        }
+    } else {
+        out("unknown command: ${args[0]}\n")?
+    }
 }
 
 test "looking is always allowed" {
@@ -70,4 +142,8 @@ test "paying and deleting are denied by default" {
     assert decision_name(classify(Action.Pay)) == "deny"
     assert decision_name(classify(Action.DeleteFile)) == "deny"
     assert decision_name(classify(Action.RunCommand)) == "deny"
+}
+
+test "unknown actions fall to the safest bucket" {
+    assert decision_name(classify(parse_action("whatever"))) == "deny"
 }
