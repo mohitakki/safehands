@@ -14,7 +14,7 @@ for a in (ABS_X,ABS_Y): fcntl.ioctl(fd,UI_SET_ABSBIT,a)
 fcntl.ioctl(fd,UI_SET_RELBIT,REL_WHEEL)
 name=b'safehands-input'.ljust(80,b'\0')
 dev=name+struct.pack('HHHHI',3,1,1,1,0)
-absmax=[0]*64; absmax[ABS_X]=2560; absmax[ABS_Y]=1440
+absmax=[0]*64; absmax[ABS_X]=4480; absmax[ABS_Y]=1440
 dev+=struct.pack('64i',*absmax)+struct.pack('64i',*([0]*64))*3
 os.write(fd,dev); fcntl.ioctl(fd,UI_DEV_CREATE); time.sleep(0.3)
 def emit(t,c,v): os.write(fd,struct.pack('llHHi',0,0,t,c,v))
