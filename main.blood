@@ -138,6 +138,12 @@ fn extract_xy(line: str) -> str {
     "$x $y"
 }
 
+fn extract_text(line: str) -> str {
+    let parts = line.split("\"text\":\"")
+    if parts.len() < 2 { return "" }
+    parts[1].split("\"")[0].clone()
+}
+
 fn run_mcp() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
     let buf = std.bytes.Bytes.new()
     let pending = "".clone()
@@ -184,7 +190,7 @@ fn run_mcp() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } f
                 } else {
                     let home = std.os.env("HOME") ?? "/tmp"
                     let helper = std.path.join(home, ".local/bin/safehands-input")
-                    let xy = extract_xy(line)
+                    let xy = if action == "type" { extract_text(line) } else { extract_xy(line) }
                     let result = try { let o = std.sys.Process.run(std.sys.command("$helper $action $xy"))?; true } catch { std.sys.IoError { .. } => false, std.sys.Nonzero { .. } => false }
                     let _ = result
                     audit("mcp-done do $action $xy")?
