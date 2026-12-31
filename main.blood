@@ -1,0 +1,73 @@
+namespace safehands
+
+// SafeHands core policy: every agent action is classified before it runs.
+// Allow = safe to run, Ask = human must approve, Deny = never.
+
+@derive(Copy)
+pub enum Action {
+    Look,
+    Click,
+    Type,
+    OpenApp,
+    ReadFile,
+    WriteFile,
+    DeleteFile,
+    SendMessage,
+    Pay,
+    RunCommand,
+}
+
+@derive(Copy)
+pub enum Decision {
+    Allow,
+    Ask,
+    Deny,
+}
+
+pub fn classify(action: Action) -> Decision {
+    match action {
+        Action.Look => Decision.Allow,
+        Action.Click => Decision.Ask,
+        Action.Type => Decision.Ask,
+        Action.OpenApp => Decision.Ask,
+        Action.ReadFile => Decision.Ask,
+        Action.WriteFile => Decision.Ask,
+        Action.DeleteFile => Decision.Deny,
+        Action.SendMessage => Decision.Ask,
+        Action.Pay => Decision.Deny,
+        Action.RunCommand => Decision.Deny,
+    }
+}
+
+pub fn decision_name(d: Decision) -> str {
+    match d {
+        Decision.Allow => "allow",
+        Decision.Ask => "ask",
+        Decision.Deny => "deny",
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("SafeHands: agent ko computer do, chaabi tumhare paas rakho.\n")?
+    std.sys.Stdio.write_out("look=")?
+    std.sys.Stdio.write_out(decision_name(classify(Action.Look)))?
+    std.sys.Stdio.write_out(" click=")?
+    std.sys.Stdio.write_out(decision_name(classify(Action.Click)))?
+    std.sys.Stdio.write_out(" pay=")?
+    std.sys.Stdio.write_out(decision_name(classify(Action.Pay)))?
+    std.sys.Stdio.write_out("\n")?
+}
+
+test "looking is always allowed" {
+    assert decision_name(classify(Action.Look)) == "allow"
+}
+
+test "clicking needs a human yes" {
+    assert decision_name(classify(Action.Click)) == "ask"
+}
+
+test "paying and deleting are denied by default" {
+    assert decision_name(classify(Action.Pay)) == "deny"
+    assert decision_name(classify(Action.DeleteFile)) == "deny"
+    assert decision_name(classify(Action.RunCommand)) == "deny"
+}
