@@ -1,5 +1,7 @@
 # Contributing to SafeHands
 
+Please follow the [community guidelines](CODE_OF_CONDUCT.md) in issues and reviews.
+
 For a policy bypass or data exposure, [report it privately](SECURITY.md). For other bugs, include the smallest reproduction you can run with dummy data.
 
 ## Build and test
